@@ -43,3 +43,20 @@ async def raws():
     yield open_
     for c in opened:
         await c.close()
+
+
+@pytest.fixture
+async def pnodes(tmp_path):
+    """Fábrica de nodos completos (hub aparte); los cierra al terminar."""
+    from nodeutil import make_pnode
+
+    made = []
+
+    async def make(hub, name, files=None, **kw):
+        n = await make_pnode(tmp_path, hub, name, files, **kw)
+        made.append(n)
+        return n
+
+    yield make
+    for n in made:
+        await n.close()

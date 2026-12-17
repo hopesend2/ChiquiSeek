@@ -39,11 +39,12 @@ addopts = "-m 'not telegram'"
 
 [tool.ruff]
 line-length = 110
-extend-exclude = ["index.py", "node.py", "tg.py", "test_local.py", ".venv"]  # prototipo v0, se borra en 5.5
+extend-exclude = [".venv"]
 target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
+ignore = ["ASYNC240"]  # stat/exists/unlink sobre archivos locales: coste despreciable
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["ASYNC109", "ASYNC110"]  # los helpers de test llevan `timeout` y sondean con sleep

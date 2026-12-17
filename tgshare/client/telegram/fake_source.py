@@ -1,6 +1,7 @@
 """Implementación falsa de TelegramSource para tests: chats y archivos en memoria."""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 
 from .source import (
@@ -24,8 +25,17 @@ def fake_byte(index: int, msg_id: int) -> int:
     return (index * 7 + msg_id) % 256
 
 
+def fake_slice(msg_id: int, start: int, end: int) -> bytes:
+    """Bytes [start, end) del contenido; el patrón (i*7+msg_id)%256 se repite cada 256 bytes."""
+    if end <= start:
+        return b""
+    pattern = bytes((j * 7 + msg_id) % 256 for j in range(256))
+    n = end - start
+    return (pattern * (n // 256 + 2))[start % 256 : start % 256 + n]
+
+
 def fake_content(msg_id: int, size: int, offset: int = 0) -> bytes:
-    return bytes(fake_byte(i, msg_id) for i in range(offset, size))
+    return fake_slice(msg_id, offset, size)
 
 
 class FakeTelegramSource:
@@ -52,6 +62,7 @@ class FakeTelegramSource:
         self._del_cbs: list[DeletedCallback] = []
         self.flood_plan: list[tuple[int, int]] = []  # (tras N archivos servidos, segundos) → lanza FloodWait
         self._served = 0
+        self.chunk_delay = 0.0  # segundos de espera por trozo servido (para probar solapes)
         self.stream_calls: list[tuple[int, int, int]] = []  # (chat_id, msg_id, offset) para los tests
 
     # ---- conexión y login ----
@@ -116,7 +127,9 @@ class FakeTelegramSource:
         pos = offset
         while pos < f.size:
             end = min(pos + STREAM_CHUNK, f.size)
-            yield bytes(fake_byte(i, msg_id) for i in range(pos, end))
+            if self.chunk_delay:
+                await asyncio.sleep(self.chunk_delay)
+            yield fake_slice(msg_id, pos, end)
             pos = end
 
     # ---- eventos en vivo ----

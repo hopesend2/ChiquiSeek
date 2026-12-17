@@ -66,6 +66,29 @@ class BrowseResult:
     items: list[dict]
 
 
+@dataclass
+class TransferUpdate:
+    """Estado de una descarga o subida (la UI lo usa para su tabla de transferencias)."""
+
+    direction: str  # "down" | "up"
+    id: int  # downloads.id (down) o contador interno (up)
+    peer: str
+    name: str
+    size: int
+    done: int
+    state: str  # ver downloads.state; para subidas: queued|transferring|done|failed
+    speed: float = 0.0  # bytes/s
+    error: str | None = None
+    mode: str | None = None  # direct | reverse | relay
+    pos: int | None = None  # posición en la cola remota
+
+
+@dataclass
+class DailyLimitReached:
+    used: int
+    limit: int
+
+
 class EventBus:
     def __init__(self) -> None:
         self._subs: dict[type, list[Callable[[Any], Any]]] = {}

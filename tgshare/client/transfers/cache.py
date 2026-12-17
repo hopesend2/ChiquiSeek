@@ -132,6 +132,10 @@ class FileCache:
         self._leases[key] = self._leases.get(key, 0) + 1
         return Lease(self, key, final)
 
+    def contains(self, key: str) -> bool:
+        """¿Está completo en caché? (no cuenta como uso ni lo bloquea)."""
+        return self._final(key).is_file()
+
     def sha256(self, key: str) -> str | None:
         """Hash del archivo completo cacheado, o None."""
         if not self._final(key).is_file():

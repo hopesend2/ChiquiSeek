@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from ..db import Database
@@ -28,8 +28,10 @@ READ_CHUNK = 256 * 1024
 
 class Streamer:
     def __init__(self, source: TelegramSource, cache: FileCache, db: Database | None = None,
-                 bus: EventBus | None = None):
+                 bus: EventBus | None = None, on_telegram_bytes: Callable[[int], None] | None = None):
         self.source, self.cache, self.db, self.bus = source, cache, db, bus
+        # Se llama con los bytes que salen de Telegram (no con los servidos desde caché): límite diario (7.7).
+        self.on_telegram_bytes = on_telegram_bytes
 
     async def read(self, row: Any, offset: int = 0) -> AsyncIterator[bytes]:
         """Bytes del archivo `row` (fila de `files`) desde `offset`. Lanza FileGone si ya no existe."""
@@ -54,6 +56,8 @@ class Streamer:
         writer = self.cache.begin_write(key, size) if offset == 0 else None
         try:
             async for chunk in self.source.open_stream(row["chat_id"], row["msg_id"], offset):
+                if self.on_telegram_bytes is not None:
+                    self.on_telegram_bytes(len(chunk))
                 if writer is not None:
                     writer = await self._write(writer, chunk)
                 yield chunk

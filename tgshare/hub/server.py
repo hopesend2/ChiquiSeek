@@ -322,8 +322,8 @@ class HubServer:
             return
         tok = secrets.token_hex(8)
         self._register(self.connects, tok, (sess.key, target.key))
+        target.send(P.ConnectIn(tok, sess.user, sess.ip, sess.port))  # antes: que U espere a D, no al revés
         sess.send(P.ConnectInfo(tok, target.user, target.ip, target.port, True))
-        target.send(P.ConnectIn(tok, sess.user, sess.ip, sess.port))
 
     def _pair(self, sess: Session, tok: str, ref: str) -> Session | None:
         """El token debe estar vivo y haberlo creado `sess` (D) para hablar con B. Devuelve B."""

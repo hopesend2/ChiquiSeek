@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,10 @@ CREATE TABLE ignored_users(username TEXT PRIMARY KEY);
 
 # Migraciones: MIGRATIONS[n] lleva de la versión n-1 a la n. La versión 1 es el esquema inicial.
 MIGRATIONS: dict[int, str] = {1: SCHEMA_V1}
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
 
 
 def folder_name(alias: str | None, title: str) -> str:
@@ -384,3 +389,56 @@ class Database:
                 await self.conn.execute(
                     "DELETE FROM ignored_users WHERE username=? COLLATE NOCASE", (username,)
                 )
+
+    # ---------- descargas ----------
+    _DOWNLOAD_COLS = {"received", "state", "error", "sha256", "size", "local_path"}
+    FINAL_STATES = ("done", "cancelled")
+
+    async def add_download(self, peer: str, remote_id: int, remote_path: str, size: int, local_path: str,
+                           state: str = "queued_local") -> int:
+        now = _now()
+        async with self.transaction():
+            cur = await self.conn.execute(
+                "INSERT INTO downloads(peer, remote_id, remote_path, size, local_path, state, created_at, "
+                "updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                (peer, remote_id, remote_path, size, local_path, state, now, now),
+            )
+        return cur.lastrowid
+
+    async def get_download(self, download_id: int) -> aiosqlite.Row | None:
+        cur = await self.conn.execute("SELECT * FROM downloads WHERE id=?", (download_id,))
+        return await cur.fetchone()
+
+    async def list_downloads(self, states: Iterable[str] | None = None) -> list[aiosqlite.Row]:
+        q, args = "SELECT * FROM downloads", []
+        if states is not None:
+            states = list(states)
+            q += f" WHERE state IN ({','.join('?' * len(states))})"
+            args = states
+        cur = await self.conn.execute(q + " ORDER BY id", args)
+        return list(await cur.fetchall())
+
+    async def update_download(self, download_id: int, **fields: Any) -> None:
+        bad = set(fields) - self._DOWNLOAD_COLS
+        if bad:
+            raise ValueError(f"columnas no permitidas: {bad}")
+        sets = ", ".join(f"{k}=?" for k in fields) + ", updated_at=?"
+        async with self.transaction():
+            await self.conn.execute(f"UPDATE downloads SET {sets} WHERE id=?",
+                                    (*fields.values(), _now(), download_id))
+
+    async def find_active_download(self, peer: str, remote_id: int) -> aiosqlite.Row | None:
+        cur = await self.conn.execute(
+            "SELECT * FROM downloads WHERE peer=? COLLATE NOCASE AND remote_id=? "
+            "AND state NOT IN ('done','cancelled','failed') ORDER BY id DESC",
+            (peer, remote_id),
+        )
+        return await cur.fetchone()
+
+    async def local_path_taken(self, local_path: str) -> bool:
+        cur = await self.conn.execute(
+            "SELECT 1 FROM downloads WHERE local_path=? COLLATE NOCASE "
+            "AND state NOT IN ('cancelled','failed')",
+            (local_path,),
+        )
+        return await cur.fetchone() is not None
