@@ -1,4 +1,8 @@
-# tgshare
+# ChiquiSeek
+
+<img src="packaging/icon.png" width="96" align="right" alt="Icono de ChiquiSeek">
+
+*(El paquete de Python, los comandos `tgshare`/`tgshare-gui` y la carpeta de datos conservan el nombre interno «tgshare»; `chiquiseek` y `chiquiseek-gui` son alias.)*
 
 Aplicación de escritorio, al estilo de SoulseekQt, que comparte los archivos de **tus grupos y canales de
 Telegram** con otros usuarios de la red tgshare. Solo se comparte un índice (nombres, tamaños, duraciones): los
@@ -35,6 +39,26 @@ búsquedas a tu **lista de deseos** para que se repitan solas.
    se guarda en el disco: se pide en cada arranque.
 5. **`api_id` propio.** Cada usuario crea el suyo en <https://my.telegram.org> → «API development tools». El
    asistente de primer arranque lo pide; nunca va incluido en el programa.
+
+## Modo Soulseek
+
+Además de la red ChiquiSeek (hub), la aplicación puede conectarse a la **red pública de Soulseek**, sin servidor
+propio: en el asistente o en *Ajustes → Soulseek* activas la red, escribes un usuario y una contraseña (si el
+nombre está libre, la cuenta se crea sola) y desde ese momento buscas, exploras, chateas y descargas allí, y los
+demás usuarios de Soulseek pueden ver y descargar lo que compartas.
+
+- **Es público y no va cifrado.** Todo lo que compartas, también los canales y grupos de Telegram que elijas, lo
+  verá cualquier usuario de Soulseek, y las transferencias viajan sin cifrar. La aplicación muestra este aviso la
+  primera vez que activas la red.
+- Lo que sale a Soulseek son solo nombres de archivo con el alias que elegiste (`@@Alias\Carpeta\archivo`).
+  Tu teléfono, tu id, tu @usuario, los ids de chat y las rutas de tu disco **nunca** salen (hay tests que lo
+  comprueban: `tests/test_slsk_security.py`).
+- Los archivos de Telegram se suben a Soulseek mientras se descargan de Telegram; cuentan para tu límite diario.
+- La contraseña de Soulseek no se guarda en el disco: se pide al arrancar.
+- Los huecos de subida de Soulseek son independientes de los de la red ChiquiSeek.
+- Compartir material con derechos de autor puede ser ilegal en tu país; el riesgo es tuyo.
+
+La aplicación es software libre bajo **GPL-3.0-or-later** (ver `LICENSE`; la usa `aioslsk`, que es GPL).
 
 ## Instalar el cliente
 

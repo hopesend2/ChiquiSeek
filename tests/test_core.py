@@ -96,7 +96,7 @@ async def test_compartir_indexar_y_buscar_entre_dos_apps(apps, hub):
 
     results: list[SearchResults] = []
     b.bus.subscribe(SearchResults, results.append)
-    tok = await b.search("tema")
+    [tok] = await b.search("tema")
     for _ in range(100):
         if results:
             break
@@ -164,3 +164,107 @@ async def test_exportar(apps, tmp_path):
         await asyncio.sleep(0.05)
     assert await a.export(tmp_path / "l.json") == 1
     assert "a.mp3" in (tmp_path / "l.json").read_text(encoding="utf-8")
+
+
+# ───────────── Soulseek en el núcleo (11.5), con un SlskNet falso ─────────────
+class FakeSlsk:
+    def __init__(self):
+        self.calls: list[tuple] = []
+        self.connected = True
+        self.cfg = None
+
+    async def search(self, q):
+        self.calls.append(("search", q))
+        return "slsk:7"
+
+    async def browse(self, user):
+        self.calls.append(("browse", user))
+        return f"slsk:b:{user}"
+
+    async def download(self, user, item):
+        self.calls.append(("download", user, item["id"]))
+        return 1_000_000_005
+
+    async def pause(self, did):
+        self.calls.append(("pause", did))
+
+    async def resume(self, did):
+        self.calls.append(("resume", did))
+
+    async def cancel(self, did):
+        self.calls.append(("cancel", did))
+
+    async def send_pm(self, user, text):
+        self.calls.append(("pm", user, text))
+
+    async def join_room(self, room):
+        self.calls.append(("join", room))
+
+    async def say(self, room, text):
+        self.calls.append(("say", room, text))
+
+    async def refresh_ignored(self):
+        self.calls.append(("ignored",))
+
+    def apply_cfg(self, cfg):
+        self.cfg = cfg
+
+    async def stop(self):
+        self.calls.append(("stop",))
+
+
+async def test_slsk_sin_hub_buscar_y_descargar(apps):
+    a = await apps("a")
+    a.slsk = FakeSlsk()
+    assert await a.search("tema") == ["slsk:7"]  # sin hub, solo Soulseek
+    assert await a.browse("bob", net="slsk") == "slsk:b:bob"
+    did = await a.download("bob", {"net": "slsk", "id": "@@x\\f.mp3", "size": 1})
+    assert did == 1_000_000_005 and ("download", "bob", "@@x\\f.mp3") in a.slsk.calls
+    await a.pause(did)
+    await a.resume(did)
+    await a.cancel(did)
+    assert [c[0] for c in a.slsk.calls[-3:]] == ["pause", "resume", "cancel"]
+    await a.send_pm("bob", "hola", net="slsk")
+    await a.join_room("Rock", net="slsk")
+    await a.say("Rock", "eh", net="slsk")
+    assert [c[0] for c in a.slsk.calls[-3:]] == ["pm", "join", "say"]
+    assert (await a.status())["slsk"] is True
+    with pytest.raises(ConnectionError):
+        await a.browse("bob")  # tgshare sigue sin hub
+
+
+async def test_buscar_en_las_dos_redes_y_descargar_cada_una(apps, hub):
+    a = await apps("a")
+    b = await apps("b")
+    a.cfg.hub_url = b.cfg.hub_url = f"ws://127.0.0.1:{hub.port}"
+    await a.connect_hub("alicia", "secreto1", register=True)
+    await b.connect_hub("bruno", "secreto1", register=True)
+    b.slsk = FakeSlsk()
+    toks = await b.search("tema")
+    assert len(toks) == 2 and "slsk:7" in toks and any(not t.startswith("slsk") for t in toks)
+    item = {"net": "slsk", "id": "@@x\\g.mp3", "size": 5, "key": ""}
+    await b.download("zed", item)
+    assert ("download", "zed", "@@x\\g.mp3") in b.slsk.calls  # el item slsk va a Soulseek
+    assert b.downloads is not None and await b.db.list_downloads() == []  # y no al hub
+
+
+async def test_slsk_ignorado_y_ajustes(apps):
+    from tgshare.client.transfers.downloads import IgnoredUser
+
+    a = await apps("a")
+    fake = a.slsk = FakeSlsk()
+    await a.set_ignored("Malo")
+    assert ("ignored",) in a.slsk.calls
+    with pytest.raises(IgnoredUser):
+        await a.download("malo", {"net": "slsk", "id": "x", "size": 1})
+    new = Config(**{**a.cfg.__dict__, "slsk_port": 4242})
+    assert await a.apply_settings(new) is True  # el puerto de Soulseek exige reiniciar
+    assert fake.cfg is new
+    await a.stop()
+    assert ("stop",) in fake.calls and a.slsk is None
+
+
+async def test_buscar_sin_ninguna_red_falla(apps):
+    a = await apps("a")
+    with pytest.raises(ConnectionError):
+        await a.search("x")

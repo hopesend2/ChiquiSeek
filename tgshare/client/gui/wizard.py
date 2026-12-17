@@ -1,4 +1,4 @@
-"""Asistente de primer arranque: api_id/hash → QR (o teléfono → código) → 2FA → cuenta tgshare (PLAN.md 6.2)."""
+"""Asistente de primer arranque: api_id/hash → QR (o teléfono → código) → 2FA → cuenta de ChiquiSeek (PLAN.md 6.2)."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -12,7 +12,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 from ..qr import qr_png  # noqa: E402
 from ..telegram.source import NeedPassword  # noqa: E402
 from .context import GuiContext, error_text  # noqa: E402
-from .widgets import error_label, show_error  # noqa: E402
+from .widgets import ask_slsk_warning, error_label, show_error  # noqa: E402
 
 STEPS = ("api", "qr", "phone", "code", "password", "account")
 
@@ -22,7 +22,7 @@ class Wizard(Adw.Window):
 
     def __init__(self, parent: Gtk.Window | None, ctx: GuiContext, start: str, on_done: Callable[[], None]):
         super().__init__(transient_for=parent, modal=True, default_width=460, default_height=560,
-                         title="Bienvenido a tgshare")
+                         title="Bienvenido a ChiquiSeek")
         self.ctx, self.on_done = ctx, on_done
         self.phone = ""
         self._qr_fut = None
@@ -99,7 +99,7 @@ class Wizard(Adw.Window):
         self.api_hash = Adw.PasswordEntryRow(title="api_hash")
         self.api_id.set_text(str(self.ctx.app.cfg.api_id or ""))
         self._page("api", "Tu acceso a Telegram",
-                   "tgshare usa tu propia cuenta de Telegram. Crea un api_id y un api_hash en "
+                   "ChiquiSeek usa tu propia cuenta de Telegram. Crea un api_id y un api_hash en "
                    "my.telegram.org → «API development tools». Se recomienda una cuenta secundaria: el "
                    "archivo de sesión da acceso completo a la cuenta.",
                    [self.api_id, self.api_hash], "Continuar", self._api_next)
@@ -211,18 +211,60 @@ class Wizard(Adw.Window):
         self.user_pw = Adw.PasswordEntryRow(title="Contraseña (6–128 caracteres)")
         self.register_row = Adw.SwitchRow(title="Crear cuenta nueva", subtitle="Primera vez en esta red")
         self.register_row.set_active(not cfg.username)
-        self._page("account", "Tu cuenta tgshare",
-                   "Es la identidad con la que te verán los demás. La contraseña no se guarda en el disco.",
-                   [self.user_row, self.user_pw, self.register_row, self.advanced], "Entrar en la red",
+        self.hub_switch = Adw.SwitchRow(title="Red ChiquiSeek (hub)", subtitle="La red privada de esta aplicación")
+        self.hub_switch.set_active(bool(cfg.hub_url) or not cfg.slsk_enabled)
+        self.slsk_switch = Adw.SwitchRow(title="Red Soulseek", subtitle="La red pública de Soulseek, sin servidor "
+                                         "propio")
+        self.slsk_switch.set_active(cfg.slsk_enabled)
+        self.slsk_user_row = Adw.EntryRow(title="Usuario de Soulseek")
+        self.slsk_user_row.set_text(cfg.slsk_username)
+        self.slsk_pw_row = Adw.PasswordEntryRow(title="Contraseña de Soulseek (se crea la cuenta si el nombre está libre)")
+        self._hub_rows = [self.user_row, self.user_pw, self.register_row, self.advanced]
+        self._slsk_rows = [self.slsk_user_row, self.slsk_pw_row]
+        self.hub_switch.connect("notify::active", lambda *_: self._sync_net_rows())
+        self.slsk_switch.connect("notify::active", lambda *_: self._sync_net_rows())
+        self._page("account", "Tus redes",
+                   "Elige a qué redes entrar. Tu identidad en cada una es independiente y las contraseñas no se "
+                   "guardan en el disco.",
+                   [self.hub_switch, *self._hub_rows, self.slsk_switch, *self._slsk_rows], "Entrar",
                    self._account_next)
+        self._sync_net_rows()
+
+    def _sync_net_rows(self) -> None:
+        for r in self._hub_rows:
+            r.set_sensitive(self.hub_switch.get_active())
+        for r in self._slsk_rows:
+            r.set_sensitive(self.slsk_switch.get_active())
 
     def _account_next(self) -> None:
-        app, name = self.ctx.app, self.user_row.get_text().strip()
-        pw = self.user_pw.get_text()
-        if not name or not pw:
-            return show_error(self.errors["account"], "Escribe usuario y contraseña.")
-        app.cfg.hub_url = self.hub_row.get_text().strip()
-        self._call("account", app.connect_hub(name, pw, self.register_row.get_active()), self._done)
+        app = self.ctx.app
+        use_hub, use_slsk = self.hub_switch.get_active(), self.slsk_switch.get_active()
+        err = self.errors["account"]
+        if not (use_hub or use_slsk):
+            return show_error(err, "Activa al menos una red.")
+        name, pw = self.user_row.get_text().strip(), self.user_pw.get_text()
+        if use_hub and (not name or not pw):
+            return show_error(err, "Escribe tu usuario y contraseña de ChiquiSeek.")
+        sname, spw = self.slsk_user_row.get_text().strip(), self.slsk_pw_row.get_text()
+        if use_slsk and (not sname or not spw):
+            return show_error(err, "Escribe tu usuario y contraseña de Soulseek.")
+        if use_hub:
+            app.cfg.hub_url = self.hub_row.get_text().strip()
+        register = self.register_row.get_active()
+
+        async def run() -> None:
+            if use_hub:
+                await app.connect_hub(name, pw, register)
+            if use_slsk:
+                await app.connect_slsk(sname, spw)
+
+        def go() -> None:
+            self._call("account", run(), self._done)
+
+        if use_slsk:
+            ask_slsk_warning(self, self.ctx, go)
+        else:
+            go()
 
     def _done(self, _res: object) -> None:
         self.close()

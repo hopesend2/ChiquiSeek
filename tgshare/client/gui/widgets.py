@@ -237,3 +237,23 @@ def save_file(parent: Gtk.Window, title: str, name: str, on_pick: Callable[[str]
             on_pick(f.get_path())
 
     dlg.save(parent, None, done)
+
+
+SLSK_WARNING = ("Todo lo que compartas —también los canales y grupos de Telegram que elijas— lo podrá ver y "
+                "descargar cualquier usuario de Soulseek. Las transferencias en Soulseek no van cifradas. "
+                "Si el nombre está libre, se crea la cuenta automáticamente.")
+
+
+def ask_slsk_warning(parent: Gtk.Window, ctx, on_ok: Callable[[], None]) -> None:
+    """Pide aceptar (una sola vez por equipo) que Soulseek es público y sin cifrar; después llama a `on_ok`."""
+    def decided(seen: str) -> None:
+        if seen == "1":
+            return on_ok()
+
+        def accepted() -> None:
+            ctx.run(ctx.app.db.set_meta("slsk_warning_seen", "1"))
+            on_ok()
+
+        confirm(parent, "Compartir en Soulseek", SLSK_WARNING, "Lo entiendo, continuar", accepted)
+
+    ctx.run(ctx.app.db.get_meta("slsk_warning_seen", "0"), decided)

@@ -18,7 +18,7 @@ from ..events import (  # noqa: E402
     RoomUsersEvent,
 )
 from .context import GuiContext  # noqa: E402
-from .models import ChatModel, ChatMsg, Conversation  # noqa: E402
+from .models import NET_TEXT, ChatModel, ChatMsg, Conversation  # noqa: E402
 
 
 class ChatTab(Gtk.Box):
@@ -26,11 +26,13 @@ class ChatTab(Gtk.Box):
                  show: Callable[[], None]):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.window, self.ctx, self.notify, self.show = window, ctx, notify, show
-        self.model = ChatModel(ctx.app.cfg.username)
+        self.model = ChatModel(ctx.app.cfg.username, me_slsk=ctx.app.cfg.slsk_username)
 
         # barra lateral: conversaciones + entrar en sala + salas públicas
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8, margin_bottom=8,
                        margin_start=8, margin_end=8, width_request=230)
+        self.net_dd = Gtk.DropDown.new_from_strings([NET_TEXT["tgshare"], NET_TEXT["slsk"]])
+        side.append(self.net_dd)
         self.room_entry = Gtk.Entry(placeholder_text="Entrar en una sala…")
         self.room_entry.connect("activate", lambda _e: self._join_typed())
         side.append(self.room_entry)
@@ -38,7 +40,7 @@ class ChatTab(Gtk.Box):
         self.convs.connect("row-selected", self._on_selected)
         side.append(Gtk.ScrolledWindow(child=self.convs, vexpand=True))
         pub = Gtk.Button(label="Salas públicas…")
-        pub.connect("clicked", lambda _b: self.ctx.run(self.ctx.app.list_rooms()))
+        pub.connect("clicked", lambda _b: self.ctx.run(self.ctx.app.list_rooms(self.net)))
         side.append(pub)
         self.append(side)
         self.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
@@ -75,27 +77,32 @@ class ChatTab(Gtk.Box):
         self.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         self.append(users_box)
 
-        ctx.on(RoomMessage, lambda e: self._changed(self.model.on_room_message(e.room, e.user, e.text)))
-        ctx.on(RoomUsersEvent, lambda e: self._changed(self.model.on_users(e.room, e.users)))
-        ctx.on(RoomPresenceEvent, lambda e: self._changed(self.model.on_presence(e.room, e.user, e.joined)))
+        ctx.on(RoomMessage, lambda e: self._changed(self.model.on_room_message(e.room, e.user, e.text, e.net)))
+        ctx.on(RoomUsersEvent, lambda e: self._changed(self.model.on_users(e.room, e.users, e.net)))
+        ctx.on(RoomPresenceEvent,
+               lambda e: self._changed(self.model.on_presence(e.room, e.user, e.joined, e.net)))
         ctx.on(PmReceived, self._on_pm)
         ctx.on(RoomListEvent, self._on_room_list)
         ctx.on(HubStatus, self._on_hub)
 
     # ───── acciones ─────
-    def open_pm(self, user: str) -> None:
-        c = self.model.open_pm(user)
+    @property
+    def net(self) -> str:
+        return "slsk" if self.net_dd.get_selected() == 1 else "tgshare"
+
+    def open_pm(self, user: str, net: str = "tgshare") -> None:
+        c = self.model.open_pm(user, net)
         self.model.select(c.key)
         self.show()
         self._rebuild()
         self.entry.grab_focus()
 
-    def join_room(self, room: str) -> None:
-        room = room.strip()
+    def join_room(self, room: str, net: str | None = None) -> None:
+        room, net = room.strip(), net or self.net
         if not room:
             return
-        self.ctx.run(self.ctx.app.join_room(room))
-        self.model.select(self.model.open_room(room).key)
+        self.ctx.run(self.ctx.app.join_room(room, net))
+        self.model.select(self.model.open_room(room, net).key)
         self._rebuild()
 
     def _join_typed(self) -> None:
@@ -109,12 +116,12 @@ class ChatTab(Gtk.Box):
             return
         self.entry.set_text("")
         if c.kind == "room":
-            self.ctx.run(self.ctx.app.say(c.name, text))  # el hub nos devuelve el mensaje a todos, incluido a ti
+            self.ctx.run(self.ctx.app.say(c.name, text, c.net))  # el hub nos devuelve el mensaje a todos, incluido a ti
         else:
             def sent(_r) -> None:
-                self._changed(self.model.on_own_pm(c.name, text))
+                self._changed(self.model.on_own_pm(c.name, text, c.net))
 
-            self.ctx.run(self.ctx.app.send_pm(c.name, text), sent)
+            self.ctx.run(self.ctx.app.send_pm(c.name, text, c.net), sent)
 
     def _close_current(self) -> None:
         key = self.model.current
@@ -122,28 +129,32 @@ class ChatTab(Gtk.Box):
         if c is None:
             return
         if c.kind == "room":
-            self.ctx.run(self.ctx.app.leave_room(c.name))
+            self.ctx.run(self.ctx.app.leave_room(c.name, c.net))
         self.model.close(key)
         self._rebuild()
 
     # ───── eventos ─────
     def _on_pm(self, e: PmReceived) -> None:
-        c = self.model.on_pm(e.user, e.text)
+        c = self.model.on_pm(e.user, e.text, e.net)
         if c.key != self.model.current:
-            self.notify(f"Mensaje privado de {e.user}")
+            self.notify(f"Mensaje privado de {e.user} ({NET_TEXT.get(e.net, e.net)})")
         self._changed(c)
 
     def _on_hub(self, e: HubStatus) -> None:
         self.entry.set_sensitive(e.connected and self.model.current is not None)
 
+    def _connected(self, net: str) -> bool:
+        return (self.ctx.app.slsk if net == "slsk" else self.ctx.app.hub) is not None
+
     def _on_room_list(self, e: RoomListEvent) -> None:
-        dlg = Adw.MessageDialog(transient_for=self.window, heading="Salas públicas",
+        dlg = Adw.MessageDialog(transient_for=self.window,
+                                heading="Salas públicas" + (" de Soulseek" if e.net == "slsk" else ""),
                                 body="" if e.rooms else "Ahora mismo no hay ninguna sala. ¡Crea la primera!")
         if e.rooms:
             box = Gtk.ListBox(css_classes=["boxed-list"])
             for r in e.rooms:
                 row = Adw.ActionRow(title=r["name"], subtitle=f"{r['users']} usuario(s)", activatable=True)
-                row.connect("activated", lambda _r, name=r["name"]: (dlg.close(), self.join_room(name)))
+                row.connect("activated", lambda _r, name=r["name"], n=e.net: (dlg.close(), self.join_room(name, n)))
                 box.append(row)
             dlg.set_extra_child(box)
         dlg.add_response("close", "Cerrar")
@@ -171,7 +182,7 @@ class ChatTab(Gtk.Box):
                     self.convs.select_row(row)
         self.title.set_text(cur.title if cur else "Entra en una sala o abre un mensaje privado")
         self._render(cur)
-        self.entry.set_sensitive(cur is not None and self.ctx.app.hub is not None)
+        self.entry.set_sensitive(cur is not None and self._connected(cur.net))
         child = self.users.get_first_child()
         while child is not None:
             nxt = child.get_next_sibling()

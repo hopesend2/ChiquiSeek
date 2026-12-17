@@ -168,6 +168,22 @@ class SlskNet:
     def connected(self) -> bool:
         return self.client is not None and getattr(self.client, "session", None) is not None
 
+    def apply_cfg(self, cfg: Config) -> None:
+        """Ajustes que se pueden cambiar con la sesión abierta (el puerto exige reiniciar)."""
+        self.cfg = cfg
+        if self.client is None:
+            return
+        st = self.client.settings
+        st.transfers.limits.upload_slots = cfg.max_uploads
+        st.network.limits.upload_speed_kbps = cfg.upload_speed_kbps
+        st.network.limits.download_speed_kbps = cfg.download_speed_kbps
+        st.shares.download = str(self.paths.download_dir(cfg))
+
+    async def refresh_ignored(self) -> None:
+        shares = getattr(self.client, "shares", None)
+        if hasattr(shares, "refresh_ignored"):
+            await shares.refresh_ignored()
+
     # ───────────── puente de eventos (aioslsk → tgshare) ─────────────
     def _register(self) -> None:
         # aioslsk guarda los oyentes con referencia débil: deben ser métodos de este objeto.

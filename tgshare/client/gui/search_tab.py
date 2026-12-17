@@ -39,7 +39,7 @@ class SearchView(Gtk.Box):
         self.table = Table()
         for i, (h, w, x) in enumerate([("Usuario", 110, 0.0), ("Carpeta", 220, 0.0), ("Archivo", 320, 0.0),
                                        ("Tamaño", 90, 1.0), ("Duración", 80, 1.0), ("Huecos", 70, 1.0),
-                                       ("Cola", 60, 1.0)]):
+                                       ("Cola", 60, 1.0), ("Red", 90, 0.0)]):
             self.table.text_col(h, i, width=w, expand=(h == "Archivo"), xalign=x)
         self.table.on_activate(lambda r: tab.download([r], self.model))
         self.table.set_menu(self._menu)
@@ -66,21 +66,21 @@ class SearchView(Gtk.Box):
         rows: list[SearchRow] = self.table.selected()
         if not rows:
             return []
-        user = rows[0].user
+        user, net = rows[0].user, rows[0].net
         return [("Descargar", lambda: self.tab.download(rows, self.model)),
-                (f"Explorar a {user}", lambda: self.tab.browse_user(user)),
-                (f"Mensaje privado a {user}", lambda: self.tab.open_pm(user)),
+                (f"Explorar a {user}", lambda: self.tab.browse_user(user, net)),
+                (f"Mensaje privado a {user}", lambda: self.tab.open_pm(user, net)),
                 (f"Ignorar a {user}", lambda: self.tab.ignore(user))]
 
 
 class SearchTab(Gtk.Box):
-    def __init__(self, window: Gtk.Window, ctx: GuiContext, browse_user: Callable[[str], None],
-                 open_pm: Callable[[str], None]):
+    def __init__(self, window: Gtk.Window, ctx: GuiContext, browse_user: Callable[[str, str], None],
+                 open_pm: Callable[[str, str], None]):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8, margin_bottom=8,
                          margin_start=8, margin_end=8)
         self.window, self.ctx, self.browse_user, self.open_pm = window, ctx, browse_user, open_pm
         self.views: dict[str, SearchView] = {}
-        self.entry = Gtk.SearchEntry(placeholder_text="Buscar archivos en la red tgshare…", hexpand=True)
+        self.entry = Gtk.SearchEntry(placeholder_text="Buscar archivos en las redes conectadas…", hexpand=True)
         self.entry.connect("activate", lambda _e: self.search())
         go = Gtk.Button(label="Buscar", css_classes=["suggested-action"])
         go.connect("clicked", lambda _b: self.search())
@@ -106,9 +106,10 @@ class SearchTab(Gtk.Box):
         if not q:
             return
 
-        def started(tok: str) -> None:
-            view = SearchView(self, SearchModel(tok, q))
-            self.views[tok] = view
+        def started(toks: list[str]) -> None:  # un tok por red conectada: todos van a la misma pestaña
+            view = SearchView(self, SearchModel(toks[0], q))
+            for tok in toks:
+                self.views[tok] = view
             page = self.tabs.append(view)
             page.set_title(view.model.title)
             self.tabs.set_selected_page(page)

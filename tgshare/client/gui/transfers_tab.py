@@ -75,6 +75,7 @@ class TransfersTab(Gtk.Box):
         self.table.widget_col("Progreso", _progress_setup, _progress_bind, width=150)
         self.table.widget_col("Estado", _state_setup, _state_bind, width=240)
         self.table.text_col("Velocidad", 6, width=100, xalign=1.0)
+        self.table.text_col("Red", 7, width=90)
         self.table.set_menu(lambda: [("Pausar", lambda: self._act("pause", lambda r: r.can_pause)),
                                      ("Reanudar", lambda: self._act("resume", lambda r: r.can_resume)),
                                      ("Cancelar", lambda: self._act("cancel", lambda r: r.can_cancel)),

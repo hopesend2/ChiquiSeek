@@ -11,7 +11,7 @@ from gi.repository import Gtk  # noqa: E402
 from ..events import BrowseResult  # noqa: E402
 from ..shares.tree import build_tree  # noqa: E402
 from .context import GuiContext  # noqa: E402
-from .models import collect_files, tree_rows  # noqa: E402
+from .models import NET_TEXT, collect_files, tree_rows  # noqa: E402
 from .widgets import Table, TreeRow  # noqa: E402
 
 
@@ -22,6 +22,7 @@ class BrowseTab(Gtk.Box):
         self.ctx, self.show = ctx, show
         self.pending: dict[str, str] = {}
         self.user = ""
+        self.net_dd = Gtk.DropDown.new_from_strings([NET_TEXT["tgshare"], NET_TEXT["slsk"]])
         self.entry = Gtk.Entry(placeholder_text="Nombre de usuario…", hexpand=True)
         self.entry.connect("activate", lambda _e: self.open_user(self.entry.get_text().strip()))
         go = Gtk.Button(label="Explorar", css_classes=["suggested-action"])
@@ -29,7 +30,7 @@ class BrowseTab(Gtk.Box):
         self.dl = Gtk.Button(label="Descargar selección")
         self.dl.connect("clicked", lambda _b: self._download(self.table.selected()))
         bar = Gtk.Box(spacing=6)
-        for w in (self.entry, go, self.dl):
+        for w in (self.net_dd, self.entry, go, self.dl):
             bar.append(w)
         self.append(bar)
         self.status = Gtk.Label(xalign=0, css_classes=["dim-label"])
@@ -44,10 +45,17 @@ class BrowseTab(Gtk.Box):
         self.append(self.table.widget)
         ctx.on(BrowseResult, self._on_result)
 
-    def open_user(self, user: str) -> None:
-        """Pide la lista de `user` y muestra la pestaña."""
+    @property
+    def net(self) -> str:
+        return "slsk" if self.net_dd.get_selected() == 1 else "tgshare"
+
+    def open_user(self, user: str, net: str | None = None) -> None:
+        """Pide la lista de `user` (en la red elegida) y muestra la pestaña."""
         if not user:
             return
+        if net is not None:
+            self.net_dd.set_selected(1 if net == "slsk" else 0)
+        net = self.net
         self.entry.set_text(user)
         self.show()
         self.status.set_text(f"Pidiendo la lista de {user}…")
@@ -55,7 +63,7 @@ class BrowseTab(Gtk.Box):
         def started(tok: str) -> None:
             self.pending[tok] = user
 
-        self.ctx.run(self.ctx.app.browse(user), started,
+        self.ctx.run(self.ctx.app.browse(user, net), started,
                      lambda e: (self.status.set_text(""), self.ctx.toast(_msg(e))))
 
     def _on_result(self, r: BrowseResult) -> None:

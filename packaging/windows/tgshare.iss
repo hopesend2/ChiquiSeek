@@ -1,4 +1,4 @@
-; Instalador de tgshare (Inno Setup 6). Lo invoca build.ps1 con /DAppVersion, /DSourceDir y /DOutputDir.
+; Instalador de ChiquiSeek (el ejecutable interno sigue llamándose tgshare.exe) (Inno Setup 6). Lo invoca build.ps1 con /DAppVersion, /DSourceDir y /DOutputDir.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -11,15 +11,15 @@
 
 [Setup]
 AppId={{6C1B0D52-7B5E-4E0B-9E64-7C7E6D3F2A10}
-AppName=tgshare
+AppName=ChiquiSeek
 AppVersion={#AppVersion}
-AppPublisher=tgshare
-DefaultDirName={autopf}\tgshare
-DefaultGroupName=tgshare
+AppPublisher=ChiquiSeek
+DefaultDirName={autopf}\ChiquiSeek
+DefaultGroupName=ChiquiSeek
 UninstallDisplayIcon={app}\tgshare.exe
 SetupIconFile=..\icon.ico
 OutputDir={#OutputDir}
-OutputBaseFilename=tgshare-setup-{#AppVersion}
+OutputBaseFilename=ChiquiSeek-setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -38,10 +38,10 @@ Name: "desktopicon"; Description: "Crear un icono en el escritorio"; GroupDescri
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\tgshare"; Filename: "{app}\tgshare.exe"
-Name: "{autodesktop}\tgshare"; Filename: "{app}\tgshare.exe"; Tasks: desktopicon
+Name: "{group}\ChiquiSeek"; Filename: "{app}\tgshare.exe"
+Name: "{autodesktop}\ChiquiSeek"; Filename: "{app}\tgshare.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\tgshare.exe"; Description: "Abrir tgshare"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\tgshare.exe"; Description: "Abrir ChiquiSeek"; Flags: nowait postinstall skipifsilent
 
 ; Los datos del usuario (%LOCALAPPDATA%\tgshare: sesión de Telegram, índice, descargas) NO se borran al desinstalar.

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from pathlib import Path
@@ -28,9 +29,10 @@ from .shares.indexer import Indexer
 from .shares.live_sync import LiveSync
 from .shares.local_indexer import LocalIndexer
 from .shares.tree import ShareTree
+from .slsk.net import SLSK_ID_BASE, SlskNet
 from .telegram.source import NeedPassword, TelegramSource, TelegramUnavailable
 from .transfers.cache import FileCache
-from .transfers.downloads import DownloadManager
+from .transfers.downloads import DownloadManager, IgnoredUser
 from .transfers.streamer import Streamer
 from .transfers.uploads import UploadManager
 
@@ -89,6 +91,9 @@ class App:
         self.hub: HubClient | None = None
         self.connector: Connector | None = None
         self.downloads: DownloadManager | None = None
+        self.slsk: SlskNet | None = None
+        self.slsk_wish_gap = 10.0  # s mínimos entre dos búsquedas de deseos en Soulseek
+        self._slsk_last_search = 0.0
         self.tg_state = "no_api"
         self._live_started = False
         self._tasks: set[asyncio.Task] = set()
@@ -127,6 +132,7 @@ class App:
         await asyncio.gather(*self._tasks, return_exceptions=True)
         if self.downloads:
             await self.downloads.stop()
+        await self.disconnect_slsk()
         if self.connector:
             await self.connector.close()
         if self.hub:
@@ -307,6 +313,23 @@ class App:
         save_config(self.paths, self.cfg)
         self.start_wishes()
 
+    # ───────────── red Soulseek ─────────────
+    async def connect_slsk(self, username: str, password: str) -> None:
+        """Entra en Soulseek (un nombre libre crea la cuenta). Lanza `LoginRejected` de `slsk.net`.
+        La contraseña no se guarda; sí el nombre y que está activada."""
+        await self.disconnect_slsk()
+        net = SlskNet(self.paths, self.cfg, self.db, self.tree, self.bus, _LiveStreamer(self), self.uploads)
+        await net.start(username, password)
+        self.slsk = net
+        self.cfg.slsk_enabled, self.cfg.slsk_username = True, username
+        save_config(self.paths, self.cfg)
+        self.start_wishes()
+
+    async def disconnect_slsk(self) -> None:
+        if self.slsk is not None:
+            net, self.slsk = self.slsk, None
+            await net.stop()
+
     # ───────────── lista de deseos ─────────────
     async def add_wish(self, query: str) -> int:
         return await self.db.add_wish(query)
@@ -322,18 +345,34 @@ class App:
 
     async def run_wishes(self, gap: float = 2.5) -> int:
         """Lanza ahora las búsquedas de los deseos activos (el hub limita a 1 búsqueda cada 2 s)."""
-        if self.hub is None or not self.hub.connected.is_set():
+        hub_ok = self.hub is not None and self.hub.connected.is_set()
+        if not hub_ok and self.slsk is None:
             return 0
         n = 0
         for w in await self.db.list_wishes(enabled_only=True):
-            try:
-                tok = await self.hub.search(w["query"])
-            except ConnectionError:
+            done = False
+            if hub_ok:
+                try:
+                    self._wish_toks[await self.hub.search(w["query"])] = w["id"]
+                    done = True
+                except ConnectionError:
+                    hub_ok = False
+            if self.slsk is not None:
+                wait = self._slsk_last_search + self.slsk_wish_gap - time.monotonic()
+                if wait > 0:  # Soulseek expulsa a quien busca demasiado deprisa
+                    await asyncio.sleep(wait)
+                try:
+                    self._wish_toks[await self.slsk.search(w["query"])] = w["id"]
+                    self._slsk_last_search = time.monotonic()
+                    done = True
+                except Exception:
+                    log.exception("búsqueda de un deseo en Soulseek")
+            if not hub_ok and self.slsk is None:
                 break
-            self._wish_toks[tok] = w["id"]
-            await self.db.touch_wish(w["id"])
-            n += 1
-            await asyncio.sleep(gap)
+            if done:
+                await self.db.touch_wish(w["id"])
+                n += 1
+                await asyncio.sleep(gap)
         return n
 
     def start_wishes(self, first_delay: float = 30.0) -> None:
@@ -360,8 +399,11 @@ class App:
             return
 
         async def handle() -> None:
-            new = set(await self.db.wish_mark_seen(wish_id, [i["key"] for i in r.items]))
-            items = [i for i in r.items if i["key"] in new]
+            def seen_key(i: dict) -> str:  # en Soulseek no hay `key`: se identifica por usuario + ruta
+                return i["key"] if r.net == "tgshare" else f"{r.net}:{r.user}:{i['id']}"
+
+            new = set(await self.db.wish_mark_seen(wish_id, [seen_key(i) for i in r.items]))
+            items = [i for i in r.items if seen_key(i) in new]
             if items:
                 row = next((w for w in await self.db.list_wishes() if w["id"] == wish_id), None)
                 if row is not None:
@@ -385,49 +427,78 @@ class App:
             raise ConnectionError("sin conexión con el hub")
         return self.hub
 
-    async def search(self, q: str) -> str:
-        return await self._need_hub().search(q)
+    def _need_slsk(self) -> SlskNet:
+        if self.slsk is None:
+            raise ConnectionError("sin conexión con Soulseek")
+        return self.slsk
 
-    async def browse(self, user: str) -> str:
-        return await self._need_hub().browse(user)
+    def _net(self, net: str):
+        return self._need_slsk() if net == "slsk" else self._need_hub()
 
-    async def send_pm(self, user: str, text: str) -> None:
-        await self._need_hub().send_pm(user, text)
+    async def search(self, q: str) -> list[str]:
+        """Busca en todas las redes conectadas; devuelve un `tok` por red. Falla solo si ninguna responde."""
+        toks: list[str] = []
+        err: Exception | None = None
+        for net in (self.hub, self.slsk):
+            if net is None:
+                continue
+            try:
+                toks.append(await net.search(q))
+            except (ConnectionError, TimeoutError, OSError) as e:
+                err = e
+        if not toks:
+            raise err or ConnectionError("sin conexión con ninguna red")
+        return toks
 
-    async def join_room(self, room: str) -> None:
-        await self._need_hub().join(room)
+    async def browse(self, user: str, net: str = "tgshare") -> str:
+        return await self._net(net).browse(user)
 
-    async def leave_room(self, room: str) -> None:
-        await self._need_hub().leave(room)
+    async def send_pm(self, user: str, text: str, net: str = "tgshare") -> None:
+        await self._net(net).send_pm(user, text)
 
-    async def say(self, room: str, text: str) -> None:
-        await self._need_hub().say(room, text)
+    async def join_room(self, room: str, net: str = "tgshare") -> None:
+        n = self._net(net)
+        await (n.join_room(room) if net == "slsk" else n.join(room))
 
-    async def list_rooms(self) -> None:
-        await self._need_hub().list_rooms()
+    async def leave_room(self, room: str, net: str = "tgshare") -> None:
+        n = self._net(net)
+        await (n.leave_room(room) if net == "slsk" else n.leave(room))
+
+    async def say(self, room: str, text: str, net: str = "tgshare") -> None:
+        await self._net(net).say(room, text)
+
+    async def list_rooms(self, net: str = "tgshare") -> None:
+        await self._net(net).list_rooms()
 
     async def download(self, user: str, item: dict, alts: list[tuple[str, dict]] | None = None) -> int:
         """`alts` = (usuario, item) de otros resultados con la misma `key`: fuentes alternativas."""
+        if item.get("net") == "slsk":
+            if user.lower() in await self.db.list_ignored():
+                raise IgnoredUser(user)
+            return await self._need_slsk().download(user, item)
         if self.downloads is None:
             raise ConnectionError("sin conexión con el hub")
         same = [(u, it["id"]) for u, it in alts or []
-                if it.get("key") and it.get("key") == item.get("key") and it.get("size") == item.get("size")]
+                if it.get("key") and it.get("key") == item.get("key") and it.get("size") == item.get("size")
+                and it.get("net", "tgshare") == "tgshare"]
         return await self.downloads.enqueue(user, item, same)
 
     async def download_many(self, user: str, items: list[dict]) -> list[int]:
         return [await self.download(user, it) for it in items]
 
     async def pause(self, did: int) -> None:
-        await self.downloads.pause(did)
+        await (self._need_slsk().pause(did) if did >= SLSK_ID_BASE else self.downloads.pause(did))
 
     async def resume(self, did: int) -> None:
-        await self.downloads.resume(did)
+        await (self._need_slsk().resume(did) if did >= SLSK_ID_BASE else self.downloads.resume(did))
 
     async def cancel(self, did: int) -> None:
-        await self.downloads.cancel(did)
+        await (self._need_slsk().cancel(did) if did >= SLSK_ID_BASE else self.downloads.cancel(did))
 
     async def set_ignored(self, user: str, ignored: bool = True) -> None:
         await self.db.set_ignored(user, ignored)
+        if self.slsk is not None:
+            await self.slsk.refresh_ignored()
 
     # ───────────── ajustes ─────────────
     async def apply_settings(self, new: Config) -> bool:
@@ -435,7 +506,8 @@ class App:
         (puerto, hub o carpeta de caché)."""
         old = self.cfg
         restart = (new.peer_port != old.peer_port or new.hub_url != old.hub_url or new.upnp != old.upnp
-                   or new.cache_max_gb != old.cache_max_gb)
+                   or new.cache_max_gb != old.cache_max_gb
+                   or new.slsk_port != old.slsk_port or new.slsk_enabled != old.slsk_enabled)
         self.cfg = new
         save_config(self.paths, new)
         if self.uploads:
@@ -445,6 +517,8 @@ class App:
         if self.downloads:
             self.downloads.limiter.rate = new.download_speed_kbps * 1024
             self.downloads.dir = self.paths.download_dir(new)
+        if self.slsk is not None:
+            self.slsk.apply_cfg(new)
         return restart
 
     # ───────────── identidad ─────────────
@@ -460,7 +534,8 @@ class App:
 
     async def status(self) -> dict[str, Any]:
         t = await self.tree.totals()
-        return {"hub": bool(self.hub and self.hub.connected.is_set()), "telegram": self.tg_state,
+        return {"hub": bool(self.hub and self.hub.connected.is_set()),
+                "slsk": bool(self.slsk and self.slsk.connected), "telegram": self.tg_state,
                 "port": self.listener.port if self.listener else 0,
                 "upnp": self.upnp.status if self.upnp else "disabled", "files": t.files}
 
@@ -478,3 +553,17 @@ class _NoStreamer:
 
         raise FileGone(row["key"])
         yield b""  # pragma: no cover
+
+
+class _LiveStreamer:
+    """El `Streamer` real se crea al conectar con Telegram (después que `SlskNet`): se resuelve al usarlo."""
+
+    def __init__(self, app: App):
+        self._app = app
+
+    @property
+    def cache(self):
+        return self._app.uploads.streamer.cache
+
+    def read(self, row, offset: int = 0):
+        return self._app.uploads.streamer.read(row, offset)

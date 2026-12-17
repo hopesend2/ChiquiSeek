@@ -52,7 +52,7 @@ def test_busqueda_filtros():
     assert [r.user for r in sm.visible()] == ["ana"]
     sm.min_size, sm.kind = 0, "audio"
     assert [r.name for r in sm.visible()] == ["a.mp3", "z.mp3"]
-    assert sm.rows[2].cells()[5:] == ["0", "4"]
+    assert sm.rows[2].cells()[5:7] == ["0", "4"]
 
 
 def test_arbol_y_descarga_de_carpeta():
@@ -203,3 +203,27 @@ def test_transfer_style_y_mensajes_estructurados():
     assert [x.kind for x in c2.msgs] == ["me", "other"] and c.msgs[0].stamp == "09:05"
     m.on_presence("Café", "Ana", True)
     assert c.msgs[-1].kind == "system" and "Ana entra" in c.msgs[-1].text
+
+
+def test_red_en_transferencias_busquedas_y_chat():
+    import time
+
+    from tgshare.client.events import SearchResults, TransferUpdate
+    from tgshare.client.gui.models import ChatModel, SearchModel, TransfersModel
+
+    row, _ = TransfersModel().apply(TransferUpdate("down", 1_000_000_001, "bob", "a.mp3", 10, 5, "transferring",
+                                                   net="slsk"))
+    assert row.net == "slsk" and row.cells()[-1] == "Soulseek"
+    m = SearchModel("slsk:7", "tema")
+    [a] = m.add(SearchResults("slsk:7", "bob", [{"path": "x/a.mp3", "size": 5, "key": "k"}], 1, 0, net="slsk"))
+    [b] = m.add(SearchResults("t", "carl", [{"path": "x/a.mp3", "size": 5, "key": "k"}], 1, 0))
+    assert a.cells()[-1] == "Soulseek" and b.cells()[-1] == "ChiquiSeek"
+    assert m.alternatives(a) == []  # la misma `key` en otra red no es una fuente alternativa
+
+    c = ChatModel("yo", clock=lambda: time.struct_time((2026, 1, 1, 9, 5, 0, 0, 1, 0)), me_slsk="yo_slsk")
+    p1 = c.on_pm("ana", "hola")
+    p2 = c.on_pm("ana", "hey", net="slsk")  # «ana» en Soulseek es otra persona
+    assert p1 is not p2 and p2.key == "slsk:pm:ana" and p2.title == "@ ana · Soulseek"
+    assert c.on_own_pm("ana", "yo", net="slsk").msgs[-1].user == "yo_slsk"
+    assert c.on_room_message("Rock", "yo_slsk", "eh", net="slsk").msgs[-1].kind == "me"
+    assert c.on_room_message("Rock", "yo_slsk", "eh").msgs[-1].kind == "other"  # en tgshare ese nombre no soy yo

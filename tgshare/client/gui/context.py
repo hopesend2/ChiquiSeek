@@ -8,6 +8,7 @@ from typing import Any
 from ..core import App, InsecureHubUrl
 from ..net.connector import ConnectFailed, PeerOffline
 from ..net.hub_client import LoginRejected
+from ..slsk.net import LoginRejected as SlskLoginRejected
 from ..telegram.source import BadCode, BadPassword, TelegramUnavailable
 from ..transfers.downloads import IgnoredUser
 from .bridge import AsyncBridge
@@ -17,7 +18,7 @@ LOGIN_ERRORS = {
     "taken": "Ese nombre de usuario ya existe (con otra contraseña).",
     "invalid_name": "Nombre no válido: 3–24 caracteres entre letras, números, «_», «.» y «-».",
     "banned": "Este usuario ha sido expulsado de la red.",
-    "version": "Esta versión de tgshare es demasiado antigua o nueva para el hub.",
+    "version": "Esta versión de ChiquiSeek es demasiado antigua o nueva para el hub.",
 }
 HUB_ERRORS = {
     "rate_limit": "Demasiadas peticiones; espera un momento.",
@@ -27,8 +28,17 @@ HUB_ERRORS = {
 }
 
 
+SLSK_ERRORS = {
+    "INVALIDPASS": "Contraseña de Soulseek incorrecta (si ese nombre ya existe, tiene otra contraseña).",
+    "INVALIDUSERNAME": "Nombre de usuario no válido para Soulseek.",
+    "INVALIDVERSION": "El servidor de Soulseek rechazó la versión de este cliente.",
+}
+
+
 def error_text(exc: BaseException) -> str:
     """Mensaje en español para mostrar al usuario."""
+    if isinstance(exc, SlskLoginRejected):
+        return SLSK_ERRORS.get(exc.reason, f"Soulseek rechazó el acceso ({exc.reason}).")
     if isinstance(exc, LoginRejected):
         return LOGIN_ERRORS.get(exc.reason, f"El hub rechazó el acceso ({exc.reason}).")
     if isinstance(exc, BadCode):

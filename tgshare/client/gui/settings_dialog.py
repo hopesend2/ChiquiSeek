@@ -9,8 +9,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
-from .context import GuiContext  # noqa: E402
-from .widgets import pick_folder  # noqa: E402
+from .context import GuiContext, error_text  # noqa: E402
+from .widgets import SLSK_WARNING, ask_slsk_warning, error_label, pick_folder, show_error  # noqa: E402
 
 
 def _spin(title: str, value: int, lo: int, hi: int, subtitle: str = "") -> Adw.SpinRow:
@@ -39,7 +39,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         page.add(g)
 
         g = Adw.PreferencesGroup(title="Red", description="Los cambios de puerto, UPnP y hub se aplican al "
-                                 "reiniciar tgshare.")
+                                 "reiniciar ChiquiSeek.")
         self.port = _spin("Puerto de escucha", cfg.peer_port, 0, 65535, "0 = elegir uno libre automáticamente")
         self.upnp = Adw.SwitchRow(title="Abrir el puerto con UPnP", subtitle="Permite que otros se conecten "
                                   "directamente a ti")
@@ -50,6 +50,30 @@ class SettingsDialog(Adw.PreferencesWindow):
             g.add(w)
         page.add(g)
         self.add(page)
+
+        page = Adw.PreferencesPage(name="soulseek", title="Soulseek", icon_name="network-workgroup-symbolic")
+        g = Adw.PreferencesGroup(
+            title="Red Soulseek",
+            description=SLSK_WARNING + "\n\nLos huecos de subida de Soulseek son independientes de los de la red "
+                        "ChiquiSeek: «Subidas simultáneas» (pestaña Transferencias) se aplica a cada red por separado.")
+        self.slsk_on = Adw.SwitchRow(title="Usar la red Soulseek", subtitle="Busca, explora y comparte también allí")
+        self.slsk_on.set_active(cfg.slsk_enabled)
+        self.slsk_user = Adw.EntryRow(title="Usuario de Soulseek")
+        self.slsk_user.set_text(cfg.slsk_username)
+        self.slsk_pw = Adw.PasswordEntryRow(title="Contraseña de Soulseek (no se guarda en el disco)")
+        self.slsk_port = _spin("Puerto de escucha de Soulseek", cfg.slsk_port, 0, 65535,
+                               "0 = elegir uno libre la primera vez. Cambiarlo exige reiniciar")
+        self.slsk_session = Adw.ActionRow(title="Sesión")
+        self.slsk_btn = Gtk.Button(valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
+        self.slsk_btn.connect("clicked", lambda _b: self._slsk_toggle())
+        self.slsk_session.add_suffix(self.slsk_btn)
+        self.slsk_err = error_label()
+        for w in (self.slsk_on, self.slsk_user, self.slsk_pw, self.slsk_port, self.slsk_session):
+            g.add(w)
+        g.add(self.slsk_err)
+        page.add(g)
+        self.add(page)
+        self._slsk_refresh()
 
         page = Adw.PreferencesPage(name="transferencias", title="Transferencias", icon_name="network-transmit-receive-symbolic")
         g = Adw.PreferencesGroup(title="Límites")
@@ -93,6 +117,41 @@ class SettingsDialog(Adw.PreferencesWindow):
         ctx.run(ctx.app.known_fingerprints(), self._show_keys)
         self.connect("close-request", self._on_close)
 
+    # ───── Soulseek ─────
+    def _slsk_refresh(self) -> None:
+        net = self.ctx.app.slsk
+        on = net is not None and net.connected
+        self.slsk_session.set_subtitle(f"Conectado como {net.user}" if on else "Desconectado")
+        self.slsk_btn.set_label("Desconectar" if on else "Conectar")
+        self.slsk_btn.remove_css_class("destructive-action" if not on else "suggested-action")
+        self.slsk_btn.add_css_class("suggested-action" if not on else "destructive-action")
+
+    def _slsk_toggle(self) -> None:
+        app = self.ctx.app
+        show_error(self.slsk_err, None)
+        if app.slsk is not None:
+            return self.ctx.run(app.disconnect_slsk(), lambda _r: self._slsk_refresh())
+        user, pw = self.slsk_user.get_text().strip(), self.slsk_pw.get_text()
+        if not user or not pw:
+            return show_error(self.slsk_err, "Escribe el usuario y la contraseña de Soulseek.")
+
+        def go() -> None:
+            self.slsk_btn.set_sensitive(False)
+
+            def done(_r) -> None:
+                self.slsk_btn.set_sensitive(True)
+                self.slsk_on.set_active(True)
+                self._slsk_refresh()
+                self.ctx.toast("Conectado a Soulseek.")
+
+            def fail(exc: BaseException) -> None:
+                self.slsk_btn.set_sensitive(True)
+                show_error(self.slsk_err, error_text(exc))
+
+            self.ctx.run(app.connect_slsk(user, pw), done, fail)
+
+        ask_slsk_warning(self, self.ctx, go)
+
     def _show_ignored(self, users: set[str]) -> None:
         for r in self._ignored_rows:
             self.ignored_group.remove(r)
@@ -132,12 +191,14 @@ class SettingsDialog(Adw.PreferencesWindow):
         folder = self.dl_dir.get_text().strip()
         new = replace(
             self.ctx.app.cfg, download_dir="" if folder == str(base) and not self.original.download_dir else folder,
+            slsk_enabled=self.slsk_on.get_active(), slsk_username=self.slsk_user.get_text().strip(),
+            slsk_port=int(self.slsk_port.get_value()),
             peer_port=int(self.port.get_value()), upnp=self.upnp.get_active(), hub_url=self.hub.get_text().strip(),
             max_uploads=int(self.up_slots.get_value()), max_downloads=int(self.down_slots.get_value()),
             upload_speed_kbps=int(self.up_speed.get_value()), download_speed_kbps=int(self.down_speed.get_value()),
             tg_daily_limit_gb=int(self.daily.get_value()), cache_max_gb=int(self.cache.get_value()), wish_interval_min=int(self.wish_every.get_value()))
         if new != self.ctx.app.cfg:
             self.ctx.run(self.ctx.app.apply_settings(new),
-                         lambda restart: self.ctx.toast("Guardado. Reinicia tgshare para aplicar el puerto, "
+                         lambda restart: self.ctx.toast("Guardado. Reinicia ChiquiSeek para aplicar los puertos, "
                                                         "UPnP, hub o caché." if restart else "Ajustes guardados."))
         return False

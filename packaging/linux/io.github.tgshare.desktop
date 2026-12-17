@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=tgshare
+Name=ChiquiSeek
 GenericName=Compartir archivos de Telegram
 Comment=Comparte los archivos de tus grupos y canales de Telegram
 Exec=tgshare-gui

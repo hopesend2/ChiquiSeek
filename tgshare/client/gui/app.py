@@ -21,7 +21,7 @@ MISSING_GTK = """No se encontró GTK4 + libadwaita para Python (PyGObject).
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="tgshare-gui", description="tgshare: comparte los archivos de tus chats.")
+    p = argparse.ArgumentParser(prog="tgshare-gui", description="ChiquiSeek: comparte los archivos de tus chats.")
     p.add_argument("--data-dir", type=Path, help="directorio de datos (permite varias instancias)")
     p.add_argument("--hub", help="URL del hub (sustituye a la de la configuración)")
     return p.parse_args(argv)

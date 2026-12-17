@@ -11,13 +11,14 @@ log = logging.getLogger(__name__)
 
 
 def make_icon():
-    from PIL import Image, ImageDraw
+    import base64
+    import io
 
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.ellipse((2, 2, 62, 62), fill=(53, 132, 228, 255))
-    d.polygon([(18, 32), (46, 16), (38, 46), (30, 36)], fill=(255, 255, 255, 255))
-    return img
+    from PIL import Image
+
+    from .icon_data import ICON_PNG_B64
+
+    return Image.open(io.BytesIO(base64.b64decode(ICON_PNG_B64))).convert("RGBA")
 
 
 class Tray:
@@ -28,9 +29,9 @@ class Tray:
         import pystray
 
         self._icon = pystray.Icon(
-            "tgshare", make_icon(), "tgshare",
+            "chiquiseek", make_icon(), "ChiquiSeek",
             menu=pystray.Menu(
-                pystray.MenuItem("Mostrar tgshare", lambda *_: post(show), default=True),
+                pystray.MenuItem("Mostrar ChiquiSeek", lambda *_: post(show), default=True),
                 pystray.MenuItem("Salir", lambda *_: post(quit_))))
 
     def start(self) -> None:

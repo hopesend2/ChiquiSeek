@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 from test_core import make_app
@@ -64,3 +65,31 @@ async def test_wish_reports_only_new_results(tmp_path, hub):
     finally:
         await alicia.stop()
         await bruno.stop()
+
+
+async def test_wish_on_soulseek_only_new_and_rate_limited(tmp_path):
+    from test_core import FakeSlsk
+
+    from tgshare.client.events import SearchResults
+
+    app = make_app(tmp_path, "solo")
+    await app.start()
+    try:
+        app.slsk = FakeSlsk()
+        app.slsk_wish_gap = 0.2
+        await app.add_wish("tema")
+        await app.add_wish("otra")
+        hits: list[WishHit] = []
+        app.bus.subscribe(WishHit, hits.append)
+        t0 = time.monotonic()
+        assert await app.run_wishes(gap=0.0) == 2  # sin hub, solo Soulseek
+        assert time.monotonic() - t0 >= 0.2  # entre dos búsquedas de Soulseek hay una espera mínima
+        assert [c for c in app.slsk.calls if c[0] == "search"] == [("search", "tema"), ("search", "otra")]
+        item = {"net": "slsk", "id": "@@x\\a.mp3", "size": 5, "kind": "audio", "dur": None, "key": ""}
+        res = SearchResults("slsk:7", "bob", [item], 1, 0, net="slsk")
+        app.bus.emit(res)
+        app.bus.emit(res)  # lo mismo otra vez: ya visto
+        await asyncio.sleep(0.3)
+        assert len(hits) == 1 and hits[0].user == "bob"
+    finally:
+        await app.stop()
