@@ -98,16 +98,23 @@ class ShareTree:
         self.db = db
         self._items: list[dict[str, Any]] | None = None
         self._tree: TreeNode | None = None
+        self._by_id: dict[int, dict[str, Any]] | None = None
         if bus is not None:
             bus.subscribe(SharesChanged, lambda _e: self.invalidate())
 
     def invalidate(self) -> None:
-        self._items = self._tree = None
+        self._items = self._tree = self._by_id = None
 
     async def items(self) -> list[dict[str, Any]]:
         if self._items is None:
             self._items = build_items(await self.db.shared_files())
         return self._items
+
+    async def item_by_id(self, file_id: int) -> dict[str, Any] | None:
+        """El item (con su ruta única) de un archivo visible; para que resultados y árbol coincidan."""
+        if self._by_id is None:
+            self._by_id = {it["id"]: it for it in await self.items()}
+        return self._by_id.get(file_id)
 
     async def tree(self) -> TreeNode:
         if self._tree is None:

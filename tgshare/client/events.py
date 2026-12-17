@@ -36,6 +36,36 @@ class SharesChanged:
     chat_id: int | None = None
 
 
+@dataclass
+class HubStatus:
+    connected: bool
+    user: str | None = None
+    ip: str | None = None
+    reason: str | None = None  # motivo si no está conectado (login_err, «reconectando», …)
+
+
+@dataclass
+class HubError:
+    reason: str  # rate_limit, user_offline, bad_token, protocol, relay_disabled…
+    ref_t: str = ""
+
+
+@dataclass
+class SearchResults:
+    tok: str
+    user: str
+    items: list[dict]
+    slots: int
+    queue: int
+
+
+@dataclass
+class BrowseResult:
+    tok: str
+    user: str
+    items: list[dict]
+
+
 class EventBus:
     def __init__(self) -> None:
         self._subs: dict[type, list[Callable[[Any], Any]]] = {}

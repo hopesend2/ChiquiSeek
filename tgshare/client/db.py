@@ -368,3 +368,19 @@ class Database:
             (file_id,),
         )
         return await cur.fetchone()
+
+    # ---------- usuarios ignorados ----------
+    async def list_ignored(self) -> set[str]:
+        rows = await (await self.conn.execute("SELECT username FROM ignored_users")).fetchall()
+        return {r["username"].lower() for r in rows}
+
+    async def set_ignored(self, username: str, ignored: bool = True) -> None:
+        async with self.transaction():
+            if ignored:
+                await self.conn.execute(
+                    "INSERT OR IGNORE INTO ignored_users(username) VALUES(?)", (username,)
+                )
+            else:
+                await self.conn.execute(
+                    "DELETE FROM ignored_users WHERE username=? COLLATE NOCASE", (username,)
+                )

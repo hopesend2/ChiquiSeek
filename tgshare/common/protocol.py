@@ -24,6 +24,20 @@ class ProtocolError(ValueError):
     """Mensaje mal formado o con tipos/valores inválidos."""
 
 
+MAX_TOK = 64
+MAX_NAME = 24
+
+
+def _check_tok(tok: str) -> None:
+    if not 1 <= len(tok) <= MAX_TOK:
+        raise ProtocolError("tok inválido")
+
+
+def _check_name(name: str) -> None:
+    if not 1 <= len(name) <= MAX_NAME:
+        raise ProtocolError("nombre de usuario inválido")
+
+
 def _alias(name: str) -> dict[str, Any]:
     """Campo cuyo nombre en el JSON no es un identificador válido de Python (`from`)."""
     return field(metadata={"json": name})
@@ -161,8 +175,9 @@ class Search(Message):
     q: str
 
     def validate(self) -> None:
-        if len(self.q) > MAX_QUERY:
-            raise ProtocolError("q demasiado larga")
+        _check_tok(self.tok)
+        if not self.q.strip() or len(self.q) > MAX_QUERY:
+            raise ProtocolError("q vacía o demasiado larga")
 
 
 @dataclass
@@ -187,6 +202,8 @@ class Results(Message):
     queue: int
 
     def validate(self) -> None:
+        _check_tok(self.tok)
+        _check_name(self.to)
         _check_items(self.items)
 
 
@@ -209,6 +226,10 @@ class Browse(Message):
     tok: str
     to: str
 
+    def validate(self) -> None:
+        _check_tok(self.tok)
+        _check_name(self.to)
+
 
 @dataclass
 class BrowseIn(Message):
@@ -225,6 +246,8 @@ class BrowseData(Message):
     data: str  # base64(zlib(JSON lista de items))
 
     def validate(self) -> None:
+        _check_tok(self.tok)
+        _check_name(self.to)
         if len(self.data) > MAX_BROWSE_DATA:
             raise ProtocolError("data supera 4 MB")
 
@@ -245,6 +268,9 @@ class BrowseDataIn(Message):
 class Connect(Message):
     T: ClassVar[str] = "connect"
     to: str
+
+    def validate(self) -> None:
+        _check_name(self.to)
 
 
 @dataclass
@@ -271,6 +297,9 @@ class Reverse(Message):
     T: ClassVar[str] = "reverse"
     tok: str
 
+    def validate(self) -> None:
+        _check_tok(self.tok)
+
 
 @dataclass
 class ReverseIn(Message):
@@ -285,6 +314,9 @@ class ReverseIn(Message):
 class Relay(Message):
     T: ClassVar[str] = "relay"
     tok: str
+
+    def validate(self) -> None:
+        _check_tok(self.tok)
 
 
 @dataclass
