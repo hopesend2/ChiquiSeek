@@ -7,7 +7,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk  # noqa: E402
+from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
 
 from ..events import (  # noqa: E402
     HubStatus,
@@ -18,7 +18,7 @@ from ..events import (  # noqa: E402
     RoomUsersEvent,
 )
 from .context import GuiContext  # noqa: E402
-from .models import ChatModel, Conversation  # noqa: E402
+from .models import ChatModel, ChatMsg, Conversation  # noqa: E402
 
 
 class ChatTab(Gtk.Box):
@@ -56,9 +56,11 @@ class ChatTab(Gtk.Box):
         head.append(self.title)
         head.append(close)
         center.append(head)
-        self.text = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
-                                 left_margin=6, right_margin=6, top_margin=6, bottom_margin=6)
-        center.append(Gtk.ScrolledWindow(child=self.text, vexpand=True, hexpand=True))
+        self.msgs = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8, margin_bottom=8,
+                            margin_start=8, margin_end=8, valign=Gtk.Align.END)
+        self.scroll = Gtk.ScrolledWindow(child=self.msgs, vexpand=True, hexpand=True)
+        self.scroll.add_css_class("chat-view")
+        center.append(self.scroll)
         self.entry = Gtk.Entry(placeholder_text="Escribe un mensaje y pulsa Intro…", sensitive=False)
         self.entry.connect("activate", lambda _e: self._send())
         center.append(self.entry)
@@ -168,7 +170,7 @@ class ChatTab(Gtk.Box):
                 if c.key == self.model.current:
                     self.convs.select_row(row)
         self.title.set_text(cur.title if cur else "Entra en una sala o abre un mensaje privado")
-        self.text.get_buffer().set_text("\n".join(cur.lines) if cur else "")
+        self._render(cur)
         self.entry.set_sensitive(cur is not None and self.ctx.app.hub is not None)
         child = self.users.get_first_child()
         while child is not None:
@@ -177,6 +179,36 @@ class ChatTab(Gtk.Box):
             child = nxt
         for u in (cur.users if cur and cur.kind == "room" else []):
             self.users.append(Gtk.Label(label=u, xalign=0, margin_start=6, margin_top=2, margin_bottom=2))
+
+    def _render(self, cur: Conversation | None) -> None:
+        child = self.msgs.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.msgs.remove(child)
+            child = nxt
+        for m in (cur.msgs if cur else [])[-200:]:
+            self.msgs.append(self._bubble(m))
+        adj = self.scroll.get_vadjustment()
+        GLib.idle_add(lambda: (adj.set_value(adj.get_upper()), False)[1])
+
+    @staticmethod
+    def _bubble(m: ChatMsg) -> Gtk.Widget:
+        if m.kind == "system":
+            return Gtk.Label(label=m.text, halign=Gtk.Align.CENTER, wrap=True, css_classes=["chat-system"])
+        mine = m.kind == "me"
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, halign=Gtk.Align.END if mine else Gtk.Align.START)
+        box.add_css_class("bubble")
+        box.add_css_class("bubble-me" if mine else "bubble-other")
+        head = Gtk.Box(spacing=8)
+        head.append(Gtk.Box(css_classes=["avatar"], width_request=22, height_request=22, hexpand=False,
+                            halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER))
+        head.get_first_child().append(Gtk.Label(label=(m.user[:1] or "?").upper(), halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, hexpand=True))
+        head.append(Gtk.Label(label=m.user, css_classes=["heading"]))
+        head.append(Gtk.Label(label=m.stamp, css_classes=["caption"]))
+        box.append(head)
+        box.append(Gtk.Label(label=m.text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True,
+                             max_width_chars=60))
+        return box
 
     def _on_selected(self, _box, row) -> None:
         key = getattr(row, "key", None)

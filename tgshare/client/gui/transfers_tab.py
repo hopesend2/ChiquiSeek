@@ -13,6 +13,39 @@ from .context import GuiContext  # noqa: E402
 from .models import TransferRow, TransfersModel  # noqa: E402
 from .widgets import Row, Table  # noqa: E402
 
+LEVELS = ("ok", "warn", "err", "info", "muted")
+
+
+def _progress_setup() -> Gtk.Widget:
+    box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+    bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, width_request=80, hexpand=True)
+    box.append(bar)
+    box.append(Gtk.Label(xalign=1, width_chars=6, hexpand=False, css_classes=["figure"]))
+    return box
+
+
+def _progress_bind(box: Gtk.Box, row: TransferRow) -> None:
+    bar, label = box.get_first_child(), box.get_last_child()
+    bar.set_fraction(row.percent / 100)
+    label.set_text(f"{row.percent} %")
+
+
+def _state_setup() -> Gtk.Widget:
+    box = Gtk.Box(spacing=6)
+    box.append(Gtk.Image())
+    box.append(Gtk.Label(xalign=0, ellipsize=3))  # 3 = Pango.EllipsizeMode.END
+    return box
+
+
+def _state_bind(box: Gtk.Box, row: TransferRow) -> None:
+    img, label = box.get_first_child(), box.get_last_child()
+    icon, level = row.style
+    img.set_from_icon_name(icon)
+    label.set_text(row.status_text)
+    for lv in LEVELS:
+        box.remove_css_class("state-" + lv)
+    box.add_css_class("state-" + level)
+
 
 class TransfersTab(Gtk.Box):
     def __init__(self, window: Gtk.Window, ctx: GuiContext):
@@ -37,9 +70,11 @@ class TransfersTab(Gtk.Box):
 
         self.table = Table()
         for i, (h, w, x) in enumerate([("", 30, 0.5), ("Archivo", 360, 0.0), ("Usuario", 110, 0.0),
-                                       ("Tamaño", 90, 1.0), ("Progreso", 80, 1.0), ("Estado", 240, 0.0),
-                                       ("Velocidad", 100, 1.0)]):
+                                       ("Tamaño", 90, 1.0)]):
             self.table.text_col(h, i, width=w, expand=(i == 1), xalign=x)
+        self.table.widget_col("Progreso", _progress_setup, _progress_bind, width=150)
+        self.table.widget_col("Estado", _state_setup, _state_bind, width=240)
+        self.table.text_col("Velocidad", 6, width=100, xalign=1.0)
         self.table.set_menu(lambda: [("Pausar", lambda: self._act("pause", lambda r: r.can_pause)),
                                      ("Reanudar", lambda: self._act("resume", lambda r: r.can_resume)),
                                      ("Cancelar", lambda: self._act("cancel", lambda r: r.can_cancel)),

@@ -63,6 +63,22 @@ toast { border-radius: 10px; }
 .status-pill.warn label.dot { color: %(warning)s; }
 .status-pill.err label.dot { color: %(error)s; }
 window:backdrop button, window:backdrop label, window:backdrop image, window:backdrop headerbar { opacity: 1; filter: none; }
+scrolledwindow > viewport > list:not(.navigation-sidebar) { background: transparent; color: %(ink)s; }
+.caption { font-size: 12px; color: %(muted)s; }
+.figure { font-family: "Cascadia Mono", "Adwaita Mono", Consolas, monospace; font-size: 13px; }
+.state-ok { color: %(success)s; }
+.state-warn { color: %(warning)s; }
+.state-err { color: %(error)s; }
+.state-info { color: %(info)s; }
+.state-muted { color: %(muted)s; }
+.chat-view { background: %(bg1)s; }
+.bubble { border-radius: 10px; padding: 6px 10px; border: 1px solid %(line)s; }
+.bubble-other { background: %(bg0)s; }
+.bubble-me { background: %(soft)s; border-color: %(soft)s; }
+.bubble .heading { font-size: 13px; }
+.avatar { background: %(soft)s; color: %(ink)s; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.bubble-me .avatar { background: %(accent)s; color: %(on_accent)s; }
+.chat-system { color: %(muted)s; font-size: 12px; }
 .status-bar { background: %(bg2)s; color: %(muted)s; font-size: 12px; border-top: 1px solid %(line)s; }
 """
 

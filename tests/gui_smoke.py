@@ -162,6 +162,13 @@ def main() -> int:
                 steps.append(lambda pn=pn: _pref_page(st, pn))
                 steps.append(lambda pn=pn: shot(st, "ajustes-" + pn.lower()))
             steps.append(lambda: (sel.close(), st.close(), wiz.close(), None)[3])
+            def demo_chat() -> None:
+                win.chat.model.on_own_pm("alicia", "Hola, ¿tienes el disco completo?")
+                win.chat.model.on_pm("alicia", "Sí, te lo paso cuando quieras.")
+                win.chat.model.select("pm:alicia")
+                win.chat._rebuild()
+
+            steps.append(demo_chat)
             for name in ("search", "shared", "browse", "transfers", "wishes", "chat"):
                 steps.append(lambda n=name: win.stack.set_visible_child_name(n))
                 steps.append(lambda n=name: shot(win, "main-" + n))
@@ -178,7 +185,7 @@ def main() -> int:
             convs = set(win.chat.model.convs)
             check("chat: sala y mensaje privado abiertos", {"room:café", "pm:alicia"} <= convs, str(convs))
             pm = win.chat.model.convs.get("pm:alicia")
-            check("chat: el mensaje privado llegó", bool(pm and pm.lines and "hola" in pm.lines[-1]))
+            check("chat: el mensaje privado llegó", bool(pm and any("hola desde" in x for x in pm.lines)))
             check("deseos: aparecen resultados", win.wishes.table.store.get_n_items() >= 1,
                   f"filas={win.wishes.table.store.get_n_items()}")
             if not SHOW:

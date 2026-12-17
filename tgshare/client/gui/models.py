@@ -14,6 +14,14 @@ STATE_TEXT = {
     "paused": "Pausada", "queued": "En cola",
 }
 MODE_TEXT = {"direct": "directo", "reverse": "inverso", "relay": "relé"}
+# estado → (icono simbólico, nivel de color); el color nunca es el único canal (sistema visual «papel»)
+STATE_STYLE = {
+    "queued_local": ("content-loading-symbolic", "muted"), "queued": ("content-loading-symbolic", "muted"),
+    "connecting": ("content-loading-symbolic", "muted"), "queued_remote": ("content-loading-symbolic", "muted"),
+    "transferring": ("media-playback-start-symbolic", "info"), "paused": ("media-playback-pause-symbolic", "warn"),
+    "done": ("emblem-ok-symbolic", "ok"), "failed": ("dialog-error-symbolic", "err"),
+    "cancelled": ("process-stop-symbolic", "muted"),
+}
 ACTIVE_STATES = {"queued_local", "connecting", "queued_remote", "transferring", "queued"}
 KIND_FILTERS = {"": "Todos", "audio": "Audio", "video": "Vídeo", "document": "Documentos", "photo": "Fotos"}
 
@@ -50,6 +58,19 @@ class TransferRow:
         if self.state == "failed" and self.error:
             text += f": {self.error}"
         return text
+
+    @property
+    def style(self) -> tuple[str, str]:
+        icon, level = STATE_STYLE.get(self.state, ("content-loading-symbolic", "muted"))
+        if self.state == "transferring" and self.direction == "up":
+            icon = "go-up-symbolic"
+        return icon, level
+
+    @property
+    def status_text(self) -> str:
+        """Estado con el modo de conexión (directo / inverso / relé)."""
+        mode = f" · {MODE_TEXT[self.mode]}" if self.mode in MODE_TEXT else ""
+        return self.state_text + mode
 
     @property
     def active(self) -> bool:
@@ -305,11 +326,20 @@ MAX_LINES = 1000
 
 
 @dataclass
+class ChatMsg:
+    kind: str    # me | other | system
+    stamp: str   # HH:MM (vacío en líneas del sistema)
+    user: str
+    text: str
+
+
+@dataclass
 class Conversation:
     key: str            # "room:<nombre en minúsculas>" | "pm:<usuario en minúsculas>"
     kind: str           # room | pm
     name: str
     lines: list[str] = field(default_factory=list)
+    msgs: list[ChatMsg] = field(default_factory=list)
     users: list[str] = field(default_factory=list)
     unread: int = 0
 
@@ -317,9 +347,11 @@ class Conversation:
     def title(self) -> str:
         return ("# " if self.kind == "room" else "@ ") + self.name
 
-    def add(self, line: str) -> None:
+    def add(self, line: str, msg: ChatMsg | None = None) -> None:
         self.lines.append(line)
         del self.lines[:-MAX_LINES]
+        self.msgs.append(msg or ChatMsg("system", "", "", line.strip("— ").strip()))
+        del self.msgs[:-MAX_LINES]
 
 
 class ChatModel:
@@ -336,6 +368,10 @@ class ChatModel:
     def _stamp(self) -> str:
         t = self._clock()
         return f"{t.tm_hour:02d}:{t.tm_min:02d}"
+
+    def _msg(self, user: str, text: str) -> ChatMsg:
+        mine = bool(self.me) and user.casefold() == self.me.casefold()
+        return ChatMsg("me" if mine else "other", self._stamp(), user, text)
 
     def _get(self, kind: str, name: str) -> Conversation:
         key = f"{kind}:{name.lower()}"
@@ -367,19 +403,19 @@ class ChatModel:
 
     def on_room_message(self, room: str, user: str, text: str) -> Conversation:
         c = self._get("room", room)
-        c.add(f"[{self._stamp()}] {user}: {text}")
+        c.add(f"[{self._stamp()}] {user}: {text}", self._msg(user, text))
         self._touch(c)
         return c
 
     def on_pm(self, user: str, text: str) -> Conversation:
         c = self._get("pm", user)
-        c.add(f"[{self._stamp()}] {user}: {text}")
+        c.add(f"[{self._stamp()}] {user}: {text}", self._msg(user, text))
         self._touch(c)
         return c
 
     def on_own_pm(self, user: str, text: str) -> Conversation:
         c = self._get("pm", user)
-        c.add(f"[{self._stamp()}] {self.me or 'yo'}: {text}")
+        c.add(f"[{self._stamp()}] {self.me or 'yo'}: {text}", ChatMsg("me", self._stamp(), self.me or "yo", text))
         return c
 
     def on_users(self, room: str, users: list[str]) -> Conversation:

@@ -186,3 +186,20 @@ def test_modelo_de_chat():
     assert r.users == ["carl", "zoe"]
     m.close("pm:beto")
     assert m.current == "room:café" and "pm:beto" not in m.convs
+
+
+def test_transfer_style_y_mensajes_estructurados():
+    import time
+
+    from tgshare.client.gui.models import ChatModel, TransferRow
+
+    up = TransferRow("up", 1, "ana", "a.mp3", 10, 5, "transferring")
+    down = TransferRow("down", 2, "ana", "a.mp3", 10, 10, "done", mode="relay")
+    assert up.style == ("go-up-symbolic", "info")
+    assert down.style == ("emblem-ok-symbolic", "ok") and down.status_text.endswith("· relé")
+    m = ChatModel("Bruno", clock=lambda: time.struct_time((2026, 1, 1, 9, 5, 0, 0, 1, 0)))
+    c = m.on_room_message("Café", "bruno", "hola")
+    c2 = m.on_room_message("Café", "Ana", "buenas")
+    assert [x.kind for x in c2.msgs] == ["me", "other"] and c.msgs[0].stamp == "09:05"
+    m.on_presence("Café", "Ana", True)
+    assert c.msgs[-1].kind == "system" and "Ana entra" in c.msgs[-1].text

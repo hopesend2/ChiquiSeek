@@ -42,6 +42,8 @@ class Wizard(Adw.Window):
               handler: Callable[[], None], skip: str | None = None) -> Gtk.Box:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=24,
                       margin_start=24, margin_end=24)
+        step = STEPS.index(name) + 1 if name in STEPS else 1
+        box.append(Gtk.Label(label=f"Paso {step} de {len(STEPS)}", xalign=0, css_classes=["caption", "dim-label"]))
         box.append(Gtk.Label(label=title, xalign=0, css_classes=["title-2"]))
         box.append(Gtk.Label(label=text, xalign=0, wrap=True, css_classes=["dim-label"]))
         group = Adw.PreferencesGroup()
