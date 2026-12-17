@@ -1,0 +1,4 @@
+[console_scripts]
+tgshare = tgshare.client.cli:main
+tgshare-gui = tgshare.client.gui.app:main
+tgshare-hub = tgshare.hub.main:main

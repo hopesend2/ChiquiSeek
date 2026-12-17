@@ -1,0 +1,1 @@
+"""Pestaña de búsqueda."""

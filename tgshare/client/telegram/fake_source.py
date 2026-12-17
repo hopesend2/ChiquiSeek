@@ -1,0 +1,1 @@
+"""Implementación falsa para tests."""

@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tgshare"
+version = "0.1.0"
+description = "Compartir archivos de grupos y canales de Telegram en una red estilo Soulseek"
+requires-python = ">=3.12"
+dependencies = [
+  "telethon>=1.36,<2",
+  "cryptg",
+  "aiosqlite>=0.20",
+  "websockets>=12",
+  "platformdirs>=4",
+  "tomli-w>=1",
+  "async-upnp-client>=0.38",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.6", "qasync>=0.27"]
+hub = ["argon2-cffi>=23"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff"]
+
+[project.scripts]
+tgshare = "tgshare.client.cli:main"
+tgshare-gui = "tgshare.client.gui.app:main"
+tgshare-hub = "tgshare.hub.main:main"
+
+[tool.setuptools.packages.find]
+include = ["tgshare*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = ["telegram: necesita cuenta real"]
+addopts = "-m 'not telegram'"
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["index.py", "node.py", "tg.py", "test_local.py", ".venv"]  # prototipo v0, se borra en 5.5
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]

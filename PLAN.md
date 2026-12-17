@@ -1,0 +1,681 @@
+# tgshare — Plan de implementación (v1)
+
+Aplicación de escritorio estilo **SoulseekQT** cuyo contenido compartido sale de **grupos y canales de Telegram**.
+El usuario inicia sesión con su Telegram, marca qué chats quiere compartir, la app genera en su PC una
+**lista de archivos compartidos** (virtual: carpetas = chats) y otros usuarios de tgshare pueden **buscar,
+explorar y descargar** esos archivos igual que en Soulseek.
+
+> ## 0. Instrucciones para el agente que implemente (Sonnet)
+> 1. Lee este archivo **entero** antes de escribir código. Las decisiones de la sección 2 están cerradas:
+>    no las cambies sin preguntar al usuario.
+> 2. Trabaja **una fase por sesión**, en orden. No empieces una fase sin que la anterior cumpla sus criterios de aceptación.
+> 3. Cada tarea tiene un **Acepta:**. No marques `[x]` hasta cumplirlo y hasta que `pytest` pase entero.
+> 4. Al terminar una tarea: márcala `[x]` y añade una línea al *Registro de cambios* (al final).
+> 5. El protocolo (sección 6) tiene una única fuente de verdad: `tgshare/common/protocol.py`. Si cambias un
+>    mensaje, actualiza a la vez el código y la sección 6, y sube `PROTOCOL_VERSION`.
+> 6. El núcleo **no importa nada de Qt**. La UI solo llama al núcleo y escucha sus eventos.
+> 7. Telegram siempre detrás de la interfaz `TelegramSource` (sección 7.1). Los tests usan `FakeTelegramSource`:
+>    ningún test necesita una cuenta real salvo los marcados `@pytest.mark.telegram` (se saltan por defecto).
+> 8. Si algo de este plan resulta ser falso al implementarlo (una API de Telethon que no existe, etc.), corrige
+>    el plan en la sección afectada y anótalo en el registro: no lo rodees en silencio.
+
+---
+
+## 1. Qué hace la app (experiencia de usuario)
+
+1. **Primer arranque (asistente):**
+   - Pide `api_id` y `api_hash` de Telegram (enlace a <https://my.telegram.org> → *API development tools*).
+   - Login de Telegram: teléfono → código → contraseña 2FA si la tiene.
+   - Cuenta de la red tgshare: nombre de usuario + contraseña (se registra en el hub la primera vez).
+     **Este nombre no tiene relación con Telegram**: nunca se expone teléfono, @usuario ni id de Telegram.
+2. **Elegir qué compartir:** diálogo con todos los grupos/canales del usuario (checkbox, nombre, tipo,
+   alias de carpeta, tipos de archivo: Documentos / Audio / Vídeo / Fotos). Los chats con contenido protegido
+   (`noforwards`) aparecen deshabilitados.
+3. **Indexado:** la app recorre los mensajes de esos chats y guarda **solo metadatos** (nombre, tamaño, tipo,
+   duración…). No se descarga nada. Barra de progreso por chat. Después escucha mensajes nuevos en vivo.
+4. **Pestaña "Compartidos":** árbol como el de SoulseekQT:
+   ```
+   📁 Música Indie (alias del chat)
+      📁 Audio
+         🎵 Artista - Tema.mp3      8,2 MB   3:41
+      📁 Documentos
+         📄 partitura.pdf           1,1 MB
+   📁 Libros SciFi
+      ...
+   ```
+   Con contador total (archivos / carpetas / tamaño) y botón "Exportar lista" (CSV/JSON).
+5. **Buscar:** escribe "artista tema -live" → resultados de todos los usuarios conectados (usuario, ruta,
+   tamaño, duración, huecos libres, cola). Doble clic = descargar.
+6. **Explorar usuario:** ver el árbol completo de compartidos de otro usuario.
+7. **Transferencias:** descargas y subidas con estado, progreso, velocidad, pausar/reintentar/cancelar.
+8. **Cuando alguien te descarga algo:** tu app lo baja de Telegram bajo demanda (con caché) y se lo envía
+   en streaming. Tú tienes que seguir en el chat y la app tiene que estar abierta.
+
+---
+
+## 2. Decisiones de arquitectura (cerradas)
+
+| # | Decisión | Por qué |
+|---|---|---|
+| D1 | **Hub central ligero + transferencias P2P + relay de respaldo** (como Soulseek). El hub gestiona login, presencia, reparte búsquedas, transmite listados y hace de intermediario para abrir conexiones. Los archivos van de peer a peer. | El prototipo v0 (inundación sin servidor) no funciona en Internet real: casi todos los PCs domésticos están detrás de NAT/CGNAT y no aceptan conexiones entrantes. Un hub resuelve el descubrimiento y permite conexión inversa y relay. |
+| D2 | **Índice virtual.** Indexar = metadatos. El contenido se pide a Telegram solo cuando un peer lo descarga. | Compartir 50.000 archivos sin ocupar disco ni gastar ancho de banda de Telegram. |
+| D3 | **Identidad tgshare separada de Telegram.** | Privacidad: nadie de la red debe poder saber quién eres en Telegram. |
+| D4 | **Streaming + caché LRU en disco.** El que sube lee de Telegram y va escribiendo al socket a la vez. Si la descarga empieza en el byte 0, además guarda en caché. | El que descarga no espera a que el otro termine de bajarlo entero. Los archivos populares no se vuelven a pedir a Telegram. |
+| D5 | **GUI de escritorio con PySide6 + qasync.** | "Como SoulseekQT" → Qt. `qasync` permite un solo event loop para Qt, Telethon y la red. |
+| D6 | **Telethon 1.x** (+ `cryptg`). | Cliente MTProto maduro. `cryptg` multiplica la velocidad de descarga (cifrado en C). |
+| D7 | **Clave de archivo = `tg-d<document.id>` / `tg-p<photo.id>`.** | El id de documento de Telegram se mantiene al reenviar el archivo → mismo archivo en varios chats o usuarios = misma clave (deduplicación y, más adelante, descarga desde varias fuentes). |
+| D8 | **SQLite (aiosqlite) + FTS5** con `tokenize='unicode61 remove_diacritics 2'`. | Búsqueda rápida que ignora acentos y mayúsculas, sin servidor de base de datos. |
+| D9 | **Hub en Python con `websockets`** (JSON sobre WSS) y TLS terminado en Caddy. | Mismo lenguaje que el cliente, comparten `protocol.py`. |
+
+---
+
+## 3. Stack y dependencias
+
+Python **3.12** o superior (desarrollado y probado con 3.14; `requires-python = ">=3.12"`). `pyproject.toml` con estos grupos:
+
+```toml
+[project]
+name = "tgshare"
+requires-python = ">=3.12"
+dependencies = [
+  "telethon>=1.36,<2",
+  "cryptg",
+  "aiosqlite>=0.20",
+  "websockets>=12",
+  "platformdirs>=4",
+  "tomli-w>=1",
+  "async-upnp-client>=0.38",
+]
+[project.optional-dependencies]
+gui = ["PySide6>=6.6", "qasync>=0.27"]
+hub = ["argon2-cffi>=23"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff"]
+
+[project.scripts]
+tgshare = "tgshare.client.cli:main"
+tgshare-gui = "tgshare.client.gui.app:main"
+tgshare-hub = "tgshare.hub.main:main"
+```
+
+`pytest.ini` / `[tool.pytest.ini_options]`: `asyncio_mode = "auto"`, `markers = ["telegram: necesita cuenta real"]`,
+`addopts = "-m 'not telegram'"`.
+
+Datos del usuario en `platformdirs.user_data_dir("tgshare")` (en Windows `%LOCALAPPDATA%\tgshare\`):
+`config.toml`, `tgshare.db`, `telegram.session`, `cache/`, `logs/`.
+
+---
+
+## 4. Estructura del proyecto
+
+```
+tgshare/
+  pyproject.toml
+  PLAN.md
+  docs/PLAN_v0.md            # plan antiguo (solo referencia)
+  tgshare/
+    common/
+      framing.py             # trama uint32_be + JSON, MAX_FRAME (viene de node.py del prototipo)
+      protocol.py            # PROTOCOL_VERSION, tipos de mensaje (dataclasses), validación
+      names.py               # saneado de nombres de archivo/carpeta (Windows + anti path traversal)
+    client/
+      config.py              # carga/guarda config.toml, rutas (platformdirs)
+      logs.py                # logging: RotatingFileHandler + consola UTF-8 + filtro de secretos
+      events.py              # EventBus: suscripción a eventos del núcleo (sin Qt)
+      core.py                # clase App: arranca y conecta todos los servicios
+      db.py                  # esquema, migraciones, consultas (aiosqlite)
+      search_query.py        # texto del usuario -> consulta FTS5 segura
+      telegram/
+        source.py            # interfaz TelegramSource + dataclasses TgChat, TgFile
+        telethon_source.py   # implementación real con Telethon
+        fake_source.py       # implementación falsa para tests
+      shares/
+        indexer.py           # indexado inicial e incremental
+        live_sync.py         # mensajes nuevos / borrados en vivo
+        tree.py              # construir el árbol virtual (Compartidos / Explorar)
+        export.py            # exportar lista CSV/JSON
+      net/
+        hub_client.py        # conexión WSS al hub, reconexión, despacho de mensajes
+        peer_listener.py     # servidor TCP de entrada para peers
+        connector.py         # abrir conexión con un peer: directa -> inversa -> relay
+        upnp.py              # abrir puerto en el router
+      transfers/
+        cache.py             # caché LRU en disco
+        streamer.py          # leer de caché o de Telegram con offset (alineado)
+        uploads.py           # cola de subidas, huecos, límites
+        downloads.py         # descargas persistentes, reanudación, verificación
+      cli.py                 # comandos para probar sin GUI
+      gui/
+        app.py               # main(): QApplication + qasync + App
+        main_window.py       # pestañas
+        wizard.py            # primer arranque
+        chat_selector.py     # elegir grupos/canales
+        shared_tab.py        # árbol de compartidos
+        search_tab.py
+        browse_tab.py
+        transfers_tab.py
+        settings_dialog.py
+        models.py            # QAbstractItemModel / QStandardItemModel para las tablas y el árbol
+    hub/
+      main.py                # arranque, puertos, config
+      server.py              # sesiones WS, login, despacho
+      users.py               # SQLite de usuarios, argon2
+      relay.py               # relay TCP de respaldo
+      ratelimit.py
+  tests/
+    conftest.py              # fixtures: hub en proceso, clientes con FakeTelegramSource, puertos libres
+    ...
+  deploy/
+    Dockerfile.hub
+    Caddyfile
+```
+
+---
+
+## 5. Modelo de datos
+
+### 5.1 Cliente (`tgshare.db`)
+
+```sql
+PRAGMA journal_mode=WAL;
+
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);          -- schema_version, etc.
+
+CREATE TABLE chats(
+  chat_id      INTEGER PRIMARY KEY,      -- id "marcado" de Telethon (utils.get_peer_id), p.ej. -100123...
+  title        TEXT NOT NULL,
+  kind         TEXT NOT NULL,            -- 'group' | 'supergroup' | 'channel'
+  protected    INTEGER NOT NULL DEFAULT 0,  -- noforwards
+  shared       INTEGER NOT NULL DEFAULT 0,
+  alias        TEXT,                     -- nombre de carpeta visible para otros (NULL = title saneado)
+  types        TEXT NOT NULL DEFAULT 'document,audio,video',   -- subconjunto de document,audio,video,photo
+  available    INTEGER NOT NULL DEFAULT 1,  -- 0 si el usuario ya no está en el chat
+  indexed_at   TEXT
+);
+
+CREATE TABLE chat_sync(                  -- un punto de control por chat y tipo
+  chat_id      INTEGER NOT NULL,
+  kind         TEXT NOT NULL,            -- document|audio|video|photo
+  last_msg_id  INTEGER NOT NULL DEFAULT 0,
+  done         INTEGER NOT NULL DEFAULT 0,  -- 1 = indexado inicial completo
+  PRIMARY KEY(chat_id, kind)
+);
+
+CREATE TABLE files(
+  id         INTEGER PRIMARY KEY,        -- id local; es lo que ven los peers en resultados
+  chat_id    INTEGER NOT NULL,
+  msg_id     INTEGER NOT NULL,
+  key        TEXT NOT NULL,              -- tg-d<document.id> | tg-p<photo.id>
+  kind       TEXT NOT NULL,              -- document|audio|video|photo
+  name       TEXT NOT NULL,              -- nombre ya saneado
+  size       INTEGER NOT NULL,
+  mime       TEXT,
+  date       TEXT,                       -- ISO8601 del mensaje
+  duration   INTEGER,                    -- segundos (audio/vídeo)
+  width      INTEGER, height INTEGER,
+  performer  TEXT, title TEXT,           -- audio
+  deleted    INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(chat_id, msg_id)
+);
+CREATE INDEX files_key ON files(key);
+CREATE INDEX files_chat ON files(chat_id, kind);
+
+CREATE VIRTUAL TABLE files_fts USING fts5(
+  name, performer, title, folder,
+  content='', tokenize='unicode61 remove_diacritics 2'
+);
+-- content='' (tabla sin contenido): se inserta a mano con rowid = files.id desde db.py
+-- (folder = alias del chat). Al borrar: INSERT INTO files_fts(files_fts, rowid, name, performer, title, folder)
+-- VALUES('delete', ...) con los MISMOS valores que se insertaron. Encapsular en db.add_file / db.mark_deleted.
+
+CREATE TABLE downloads(
+  id          INTEGER PRIMARY KEY,
+  peer        TEXT NOT NULL,             -- usuario tgshare remoto
+  remote_id   INTEGER NOT NULL,          -- files.id en el peer
+  remote_path TEXT NOT NULL,             -- "Alias/Audio/archivo.mp3" tal como lo envió el peer
+  size        INTEGER NOT NULL,
+  local_path  TEXT NOT NULL,             -- destino final (saneado)
+  received    INTEGER NOT NULL DEFAULT 0,
+  state       TEXT NOT NULL,             -- queued_local|connecting|queued_remote|transferring|done|failed|paused|cancelled
+  error       TEXT,
+  sha256      TEXT,
+  created_at  TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+
+CREATE TABLE ignored_users(username TEXT PRIMARY KEY);
+```
+
+El `chat_id` se guarda siempre como **id marcado** (`telethon.utils.get_peer_id(entity)`), que distingue
+usuario/chat/canal y funciona con `client.get_input_entity(chat_id)` si la entidad está en caché (ver 7.1).
+
+### 5.2 Hub (`hub.db`)
+
+```sql
+CREATE TABLE users(
+  username   TEXT PRIMARY KEY COLLATE NOCASE,   -- 3-24 chars, [A-Za-z0-9_.-]
+  pw_hash    TEXT NOT NULL,                     -- argon2id
+  created_at TEXT NOT NULL,
+  banned     INTEGER NOT NULL DEFAULT 0
+);
+```
+El hub **no guarda** índices, búsquedas ni IPs en disco.
+
+---
+
+## 6. Protocolos
+
+### 6.1 Cliente ↔ Hub (WebSocket, un mensaje JSON por frame)
+
+Todos los mensajes llevan `"t"` (tipo). Desarrollo: `ws://127.0.0.1:8765`. Producción: `wss://hub.dominio` (Caddy → hub).
+
+| Dirección | `t` | Campos | Notas |
+|---|---|---|---|
+| C→H | `login` | `user, pw, ver, port, register:bool` | `port` = puerto TCP de escucha para peers (0 si no hay). `register=true` crea la cuenta si no existe. |
+| H→C | `login_ok` | `ip` | IP pública vista por el hub. |
+| H→C | `login_err` | `reason` | `bad_credentials` `banned` `version` `taken` `invalid_name` |
+| C→H | `status` | `files, folders` | Estadísticas para que otros las vean. |
+| C→H | `search` | `tok, q` | `tok` lo genera el cliente (`secrets.token_hex(8)`). Máx. 1 cada 2 s por usuario. `q` máx. 200 chars. |
+| H→C | `search_in` | `tok, from, q` | El hub lo manda a **todos** los conectados menos al autor. |
+| C→H | `results` | `tok, to, items, slots, queue` | `items` máx. 100 (formato abajo). El hub solo lo reenvía si `tok` es una búsqueda viva (60 s) de `to`. |
+| H→C | `results_in` | `tok, from, items, slots, queue` | |
+| C→H | `browse` | `tok, to` | Pedir el árbol de otro usuario. |
+| H→C | `browse_in` | `tok, from` | |
+| C→H | `browse_data` | `tok, to, data` | `data` = base64(zlib(JSON lista de items)). Máx. 4 MB. |
+| H→C | `browse_data_in` | `tok, from, data` | |
+| C→H | `connect` | `to` | Quiero abrir conexión con `to` para transferir. |
+| H→C | `connect_info` | `tok, user, ip, port, online` | Respuesta al que pidió (`tok` lo genera el hub). |
+| H→C | `connect_in` | `tok, from, ip, port` | Aviso al otro: "`from` va a conectarse contigo con este `tok`". |
+| C→H | `reverse` | `tok` | La conexión directa falló: pide que el otro conecte hacia mí. |
+| H→C | `reverse_in` | `tok, from, ip, port` | El receptor intenta conectar a `ip:port` y se presenta con `tok`. |
+| C→H | `relay` | `tok` | La inversa también falló: usar relay. |
+| H→C | `relay_in` | `tok, host, port` | A **ambos**: conectad al relay TCP `host:port` y enviad `tok`. |
+| C↔H | `ping` / `pong` | | Cada 30 s. 90 s sin nada = desconectado. |
+| H→C | `error` | `reason, ref_t` | Rate limit, usuario no conectado, etc. |
+
+**Item de resultado / listado:**
+```json
+{"id": 4711, "path": "Música Indie/Audio/Artista - Tema.mp3", "size": 8597234,
+ "kind": "audio", "dur": 221, "key": "tg-d5432112345"}
+```
+
+**Reglas del hub:** los tokens de `connect` caducan a los 60 s y quedan ligados al par (A, B): el hub solo
+reenvía `reverse`/`relay` de esos dos usuarios. Tamaño máximo de mensaje: 4 MB (`websockets.serve(max_size=...)`).
+Un usuario solo puede tener una sesión: un login nuevo cierra la anterior.
+
+### 6.2 Peer ↔ Peer (TCP)
+
+Trama = `uint32_be longitud || JSON utf-8` (de `framing.py`, `MAX_FRAME = 1 MiB`). Después de `ready`, bytes crudos.
+
+```
+D (descarga) abre o recibe la conexión según el modo (6.3). El que ABRE el socket manda primero:
+  → {"t":"hello","v":1,"user":"<yo>","tok":"<tok del hub>"}
+El otro lado comprueba que el hub le avisó de ese tok y de ese usuario (connect_in / reverse_in, caducidad 60 s).
+Si no cuadra: cierra sin responder.
+
+Después, siempre D:
+  → {"t":"xfer","id":4711,"offset":0}
+U responde UNO de:
+  ← {"t":"denied","reason":"not_shared|gone|ignored|too_big"}             (cerrar)
+  ← {"t":"queued","pos":3}                                               (cerrar; D reintenta en 60 s)
+  ← {"t":"ready","size":8597234,"name":"Artista - Tema.mp3","sha256":null|"hex"}
+     seguido de (size - offset) bytes crudos. U cierra al terminar.
+```
+
+- U solo acepta ids que existan en `files` con `deleted=0` **y** cuyo chat esté `shared=1` y `available=1`.
+  Nunca acepta un `chat_id`/`msg_id` del peer: así un peer no puede pedir mensajes de chats no compartidos.
+- Cola: U guarda `(user, id, primera_petición, última_petición)`. Si D no vuelve a preguntar en 180 s, sale de la cola.
+- `sha256` solo se envía si el archivo está completo en caché (hash calculado al terminar de cachearlo).
+
+### 6.3 Cómo se abre la conexión (D quiere bajar de U)
+
+```
+1. D → hub: connect{to:U}           hub → D: connect_info{tok, ip_U, port_U}
+                                    hub → U: connect_in{tok, from:D, ip_D, port_D}
+2. Directa: si port_U > 0, D abre TCP a ip_U:port_U (timeout 5 s) y manda hello{tok}.
+3. Inversa: si falla, D → hub: reverse{tok}. hub → U: reverse_in{tok, from:D, ip_D, port_D}.
+   U abre TCP a D y manda hello{user:U, tok}. D espera 8 s en su peer_listener a un hello con ese tok.
+4. Relay: si falla, D → hub: relay{tok}. hub → D y U: relay_in{tok, host, port}.
+   Ambos abren TCP al relay y mandan 4 bytes de longitud + {"tok":tok,"role":"D"|"U"}. El relay empareja por
+   tok y copia bytes en ambos sentidos (límite configurable, p.ej. 300 KB/s por par y 20 pares).
+   A partir de ahí, D manda hello y sigue el protocolo 6.2 como si fuera directa.
+```
+`connector.py` devuelve `(reader, writer, modo)` y oculta los tres casos al resto del código.
+
+---
+
+## 7. Componentes: detalles y trampas
+
+### 7.1 `TelegramSource` (interfaz)
+
+```python
+# tgshare/client/telegram/source.py
+from dataclasses import dataclass
+from typing import AsyncIterator, Protocol, Callable, Awaitable
+
+@dataclass
+class TgChat:
+    chat_id: int; title: str; kind: str; protected: bool; members: int | None
+
+@dataclass
+class TgFile:
+    chat_id: int; msg_id: int; key: str; kind: str; name: str; size: int
+    mime: str | None; date: str; duration: int | None; width: int | None; height: int | None
+    performer: str | None; title: str | None
+
+class TelegramSource(Protocol):
+    async def connect(self) -> None: ...
+    async def is_authorized(self) -> bool: ...
+    async def send_code(self, phone: str) -> None: ...
+    async def sign_in(self, phone: str, code: str) -> None: ...      # lanza NeedPassword
+    async def sign_in_password(self, password: str) -> None: ...
+    async def list_chats(self) -> list[TgChat]: ...
+    def iter_files(self, chat_id: int, kind: str, min_id: int) -> AsyncIterator[TgFile]: ...  # orden ascendente
+    async def open_stream(self, chat_id: int, msg_id: int, offset: int) -> AsyncIterator[bytes]: ...  # lanza FileGone
+    def on_new_file(self, cb: Callable[[TgFile], Awaitable[None]]) -> None: ...
+    def on_deleted(self, cb: Callable[[int | None, list[int]], Awaitable[None]]) -> None: ...  # (chat_id o None, msg_ids)
+    async def disconnect(self) -> None: ...
+```
+Excepciones propias en `source.py`: `NeedPassword`, `BadCode`, `BadPassword`, `FileGone`, `TelegramUnavailable`.
+
+### 7.2 `TelethonSource`: puntos concretos
+
+```python
+from telethon import TelegramClient, events, errors, utils
+from telethon.tl import types as T
+
+client = TelegramClient(str(session_path), api_id, api_hash, flood_sleep_threshold=60)
+```
+
+- **Login sin consola** (no usar `client.start()`, que es interactivo):
+  `await client.connect()`; `await client.is_user_authorized()`; `await client.send_code_request(phone)`;
+  `await client.sign_in(phone=phone, code=code)` → si lanza `errors.SessionPasswordNeededError` →
+  `NeedPassword`; luego `await client.sign_in(password=pw)`. Mapear `PhoneCodeInvalidError` → `BadCode`,
+  `PasswordHashInvalidError` → `BadPassword`.
+- **Caché de entidades:** después de conectar, llamar **una vez** a `await client.get_dialogs()`. Sin eso,
+  `get_messages(chat_id_int, ...)` falla con "Could not find the input entity" en una sesión recién arrancada.
+- **Listar chats:** `async for d in client.iter_dialogs():` quedarse con `d.is_group or d.is_channel`.
+  `kind`: canal si `getattr(d.entity, "broadcast", False)`, supergrupo si `getattr(d.entity, "megagroup", False)`,
+  si no `group`. `protected = bool(getattr(d.entity, "noforwards", False))`. `chat_id = d.id` (ya es id marcado).
+- **Indexar por tipo** con filtros del servidor (mucho más rápido que recorrer todo en chats con mucho texto):
+  ```python
+  FILTERS = {"document": T.InputMessagesFilterDocument, "audio": T.InputMessagesFilterMusic,
+             "video": T.InputMessagesFilterVideo, "photo": T.InputMessagesFilterPhotos}
+  async for m in client.iter_messages(chat_id, filter=FILTERS[kind], min_id=min_id, reverse=True):
+      f = to_tgfile(m)   # None si no interesa
+  ```
+  `reverse=True` = de más antiguo a más nuevo, así el punto de control `last_msg_id` avanza en orden y un
+  corte se reanuda sin perder nada. Un mismo mensaje puede salir en dos filtros: el `UNIQUE(chat_id,msg_id)` +
+  `INSERT OR IGNORE` lo resuelve.
+- **`to_tgfile(m)`**: descartar `m.voice`, `m.video_note`, `m.sticker`, `m.gif`. `kind`: `audio` si `m.audio`,
+  `video` si `m.video`, `photo` si `m.photo`, si no `document`. `key`: `f"tg-d{m.document.id}"` o
+  `f"tg-p{m.photo.id}"`. Nombre: `m.file.name` o, si es `None`, `f"{kind}_{m.id}{m.file.ext or ''}"`; después,
+  siempre `names.safe_filename()`. Tamaño `m.file.size`, `m.file.mime_type`, `m.file.duration`, `m.file.width`,
+  `m.file.height`, `m.file.performer`, `m.file.title`, `m.date.isoformat()`.
+- **Streaming con offset** (reanudación). MTProto exige bloques alineados, así que se pide desde un offset
+  alineado y se descartan los bytes sobrantes:
+  ```python
+  REQ = 512 * 1024
+  async def open_stream(self, chat_id, msg_id, offset):
+      m = await self.client.get_messages(chat_id, ids=msg_id)   # SIEMPRE volver a pedir: file_reference caduca
+      if m is None or m.media is None:
+          raise FileGone
+      aligned = offset - offset % REQ
+      skip = offset - aligned
+      async for chunk in self.client.iter_download(m.media, offset=aligned, request_size=REQ):
+          if skip:
+              chunk, skip = chunk[skip:], max(0, skip - len(chunk))
+              if not chunk:
+                  continue
+          yield chunk
+  ```
+  Test unitario obligatorio de la lógica de `skip` con un generador falso (offsets 0, 1, REQ-1, REQ, REQ+7).
+- **FloodWait:** con `flood_sleep_threshold=60` Telethon duerme solo las esperas cortas. Capturar
+  `errors.FloodWaitError` (esperas largas) en el indexador: emitir evento `index_paused(seconds)`, dormir y seguir.
+- **En vivo:** `client.add_event_handler(h, events.NewMessage())` y filtrar en `h` por los chats compartidos
+  (conjunto en memoria que se actualiza al cambiar la selección; no volver a registrar el handler).
+  `events.MessageDeleted`: en canales/supergrupos trae `chat_id`; en grupos básicos llega `None` → marcar borrado
+  solo si `msg_id` coincide en grupos básicos compartidos. Además, si `open_stream` lanza `FileGone`, marcar el archivo como borrado.
+- **Sesión:** `telegram.session` da acceso completo a la cuenta. Nunca registrarla en logs ni enviarla por red;
+  el asistente lo avisa.
+
+### 7.3 Indexador (`shares/indexer.py`)
+
+- Por cada chat compartido y cada tipo de `chats.types`: leer `chat_sync.last_msg_id`, iterar con `min_id`,
+  insertar en lotes de 500 en una transacción, actualizar `last_msg_id` en la misma transacción, emitir
+  `index_progress(chat_id, kind, count)`. Al terminar, `done=1`.
+- Máximo **1 chat indexándose a la vez** (para no provocar FloodWait).
+- Dejar de compartir un chat **no borra** sus filas (volver a compartirlo es instantáneo). Solo se filtran por `chats.shared`.
+- Al arrancar: `list_chats()`; los chats compartidos que ya no aparezcan → `available=0`.
+
+### 7.4 Búsqueda local (`search_query.py`)
+
+```python
+def build_fts_query(text: str) -> str | None:
+    inc, exc = [], []
+    for raw in text.split():
+        neg = raw.startswith("-")
+        term = "".join(ch for ch in raw.lstrip("-") if ch.isalnum())
+        if len(term) < 2:
+            continue
+        (exc if neg else inc).append(f'"{term}"*')
+    if not inc:
+        return None                     # FTS5 no admite solo NOT → sin resultados
+    q = " AND ".join(inc)
+    for e in exc:
+        q += f" NOT {e}"
+    return q
+```
+Consulta: `SELECT f.* FROM files_fts JOIN files f ON f.id = files_fts.rowid JOIN chats c ON c.chat_id=f.chat_id
+WHERE files_fts MATCH ? AND f.deleted=0 AND c.shared=1 AND c.available=1 LIMIT 100`.
+Tests: "cancion" encuentra "Canción_01.mp3"; `"foo` (comilla) no rompe; "-live" solo → nada.
+
+### 7.5 Árbol virtual (`shares/tree.py`)
+
+Ruta de cada archivo = `<alias o título saneado>/<Tipo>/<nombre>` con `Tipo` ∈ `Documentos|Audio|Vídeo|Fotos`.
+Si en una misma carpeta coinciden dos nombres, añadir ` (msg_id)` antes de la extensión. La misma función
+genera: el árbol de "Compartidos", el `browse_data` y el `path` de los resultados. Caché en memoria que se
+invalida al cambiar índice o selección.
+
+### 7.6 Nombres seguros (`common/names.py`)
+
+Se usa al indexar **y**, sobre todo, al guardar descargas (los nombres remotos no son de fiar):
+quitar `<>:"/\|?*` y caracteres de control, quitar puntos y espacios del final, renombrar nombres reservados
+de Windows (`CON PRN AUX NUL COM1-9 LPT1-9`, también con extensión), rechazar `.` y `..`, máximo 150 caracteres
+conservando la extensión. Destino de una descarga = `download_dir / safe(carpeta_remota) / safe(nombre)`
+y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con `../../evil`, `CON.txt`, `a:b`.
+
+### 7.7 Subidas (`transfers/uploads.py`)
+
+- `max_uploads` global (por defecto 2) y máximo 1 subida simultánea por usuario. Cola FIFO.
+- Para cada subida: si está entero en `cache/` → leer el archivo. Si no y `offset == 0` → `open_stream` y escribir
+  a la vez en socket y en `cache/<key>.part` (al terminar: renombrar, calcular sha256 en `asyncio.to_thread`,
+  guardarlo). Si `offset > 0` y no está en caché → solo streaming, sin caché.
+- Si dos peers piden la misma `key` mientras se cachea, el segundo espera a la caché (o hace streaming
+  propio: lo más simple para el MVP es streaming propio).
+- **Límite diario de bajada desde Telegram** (por defecto 20 GB/día, configurable). Al superarlo → `denied: too_big`
+  y aviso en la UI. Protege la cuenta del usuario (ver Riesgos).
+- Límite de velocidad de subida opcional con token bucket.
+
+### 7.8 Descargas (`transfers/downloads.py`)
+
+- Persistentes en la tabla `downloads`; al arrancar, las que no estén `done/cancelled` vuelven a la cola.
+- Escritura en `local_path + ".part"`, `offset = tamaño del .part`. Al acabar: comprobar tamaño (y sha256 si
+  vino) → `os.replace`. Si el sha256 no coincide: borrar `.part`, `failed: integrity`.
+- `queued_remote`: reintentar todo el flujo de conexión cada 60 s.
+- Máximo de descargas simultáneas configurable (por defecto 3). Ignorar resultados de `ignored_users`.
+
+### 7.9 Hub
+
+- `websockets.serve(handler, host, port, max_size=4*2**20)`. Estado en memoria: `sessions: dict[user, Session]`,
+  `searches: dict[tok, (user, expira)]`, `connects: dict[tok, (A, B, expira)]`.
+- IP del cliente: `ws.remote_address[0]`; detrás de Caddy usar la cabecera `X-Forwarded-For` **solo** si la
+  conexión viene de la IP del proxy (config `trusted_proxy`).
+- Rate limit por usuario (token bucket): búsquedas 1/2 s, browse 1/5 s, connect 5/s, cualquier mensaje 50/s → si se pasa, `error` y, si insiste, desconectar.
+- Relay: `asyncio.start_server` en otro puerto, empareja por `tok` (espera 15 s al segundo), copia en ambos
+  sentidos con límite de velocidad; registra solo contadores.
+
+### 7.10 Núcleo y UI
+
+- `core.App` crea y conecta todo y expone métodos async: `login_telegram…`, `set_chat_shared(chat_id, bool, alias, types)`,
+  `reindex()`, `search(q) -> tok`, `browse(user) -> tok`, `download(user, item)`, `pause/resume/cancel(id)`, `export(path, fmt)`.
+- `EventBus` con eventos tipados (dataclasses): `HubStatus`, `IndexProgress`, `SearchResults`, `BrowseData`,
+  `TransferUpdate`, `Error`… La UI se suscribe; con `qasync` todo está en el mismo hilo, así que puede actualizar los widgets directamente en el callback.
+- Tablas grandes (resultados, compartidos con más de 10.000 filas): `QAbstractItemModel` propio, no `QTableWidget`.
+- Cerrar ventana → minimizar a la bandeja (`QSystemTrayIcon`); "Salir" de verdad desde el menú de la bandeja.
+
+---
+
+## 8. Fases
+
+### Fase 0 — Base del proyecto
+- [x] **0.1** Estructura de carpetas de la sección 4 (archivos vacíos con docstring), `pyproject.toml`, `ruff`,
+  `pytest`. Mover `send/recv` de `node.py` a `common/framing.py` añadiendo `MAX_FRAME` (si `len > MAX_FRAME`:
+  lanzar `FrameTooLarge` y que el llamador cierre). *Acepta:* `pip install -e .[dev,gui,hub]` funciona; test de
+  framing (ida y vuelta y una trama de 10 MiB rechazada sin colgarse).
+- [x] **0.2** `config.py` (TOML en `user_data_dir`, valores por defecto, guardar con `tomli-w`), `logging` con
+  `RotatingFileHandler` en `logs/` + consola, consola en UTF-8 (`sys.stdout.reconfigure(encoding="utf-8")`).
+  *Acepta:* test que crea config en un tmp, la modifica y la vuelve a leer.
+- [x] **0.3** `common/names.py` + tests de 7.6. `common/protocol.py` con `PROTOCOL_VERSION = 1` y una dataclass
+  por mensaje de la sección 6 con `to_dict()` / `from_dict()` que valida tipos y lanza `ProtocolError`.
+  *Acepta:* tests de ida y vuelta de todos los mensajes y de mensajes inválidos.
+
+### Fase 1 — Telegram: login y chats
+- [ ] **1.1** `source.py` (interfaz + excepciones) y `fake_source.py` (chats y archivos en memoria, `open_stream`
+  devuelve bytes deterministas `bytes((i*7+msg_id) % 256 ...)`, permite simular `FileGone` y mensajes nuevos).
+- [ ] **1.2** `telethon_source.py`: login, `list_chats`, caché de entidades (7.2).
+- [ ] **1.3** `db.py`: esquema 5.1, `meta.schema_version`, funciones `upsert_chats`, `set_shared`, etc.
+- [ ] **1.4** CLI: `tgshare tg-login`, `tgshare chats` (tabla: id, tipo, protegido, compartido, título),
+  `tgshare share <chat_id> [--alias X] [--types audio,video]`, `tgshare unshare <chat_id>`.
+  *Acepta:* con cuenta real, login con 2FA y listado correcto (test `@pytest.mark.telegram` + prueba manual
+  anotada en el registro); `share` en un chat protegido es rechazado.
+
+### Fase 2 — Índice y lista de compartidos
+- [ ] **2.1** `indexer.py` (7.3) con puntos de control y progreso. *Acepta:* con `FakeTelegramSource` de 10.000
+  archivos, cortar a mitad (cancelar la tarea) y relanzar → mismo número de filas, sin duplicados.
+- [ ] **2.2** FTS5 (5.1) + `search_query.py` (7.4). *Acepta:* tests de 7.4.
+- [ ] **2.3** `live_sync.py`: nuevo archivo en chat compartido → aparece en la búsqueda; borrado → desaparece;
+  en chat no compartido → se ignora. *Acepta:* tests con el fake.
+- [ ] **2.4** `tree.py` (7.5) + `export.py` (CSV y JSON con path, size, kind, dur). CLI: `tgshare index`,
+  `tgshare tree`, `tgshare find "<texto>"`, `tgshare export lista.csv`. *Acepta:* con cuenta real, indexar un
+  grupo de prueba propio y ver el árbol.
+
+### Fase 3 — Leer archivos de Telegram (streamer + caché)
+- [ ] **3.1** `open_stream` con alineado (7.2) + test de `skip`.
+- [ ] **3.2** `cache.py`: LRU por fecha de último acceso, tamaño máximo (por defecto 10 GB), limpieza al arrancar
+  y tras cada archivo cacheado; nunca borrar un archivo que se está leyendo.
+- [ ] **3.3** `streamer.py`: `async def read(file_row, offset) -> AsyncIterator[bytes]` que decide entre caché y
+  Telegram y cachea si `offset == 0`. CLI `tgshare fetch <files.id> <dest>`. *Acepta:* con cuenta real, bajar
+  un archivo de más de 50 MB, cortar a la mitad, reanudar y comprobar que el tamaño y el sha256 coinciden con una
+  descarga normal desde Telegram Desktop.
+
+### Fase 4 — Hub
+- [ ] **4.1** `users.py` (registro/login con argon2, validación de nombre), `server.py` con login, sesión única,
+  ping, `status`.
+- [ ] **4.2** Búsqueda: `search` → `search_in` a todos → `results` → `results_in` solo para tokens vivos; rate limit.
+- [ ] **4.3** Browse (`browse` / `browse_data`), límite de 4 MB.
+- [ ] **4.4** `connect` / `reverse` / `relay` + `relay.py`.
+- [ ] **4.5** `hub_client.py` en el cliente: conectar, login, reconexión con espera exponencial (1, 2, 4… máx. 60 s),
+  responder a `search_in` buscando en local y a `browse_in` con el árbol. *Acepta (todo con hub en proceso y 3
+  clientes con fake):* A busca y recibe resultados de B y C, pero no los suyos; B explora a C; un cuarto login
+  con la contraseña mal es rechazado; una búsqueda por segundo es limitada.
+
+### Fase 5 — Transferencias
+- [ ] **5.1** `peer_listener.py` + `connector.py` (6.3) con los tres modos. *Acepta:* test de cada modo forzándolo
+  (directa; inversa con el puerto de U "cerrado"; relay con ambos "cerrados", simulado con `port=0`).
+- [ ] **5.2** `uploads.py` (6.2, 7.7): validar id, cola, huecos, límite diario. *Acepta:* con `max_uploads=1`, dos
+  descargadores → uno `queued pos=1` que termina después.
+- [ ] **5.3** `downloads.py` (7.8): persistencia, reanudación, verificación, reintento en cola. *Acepta:* test de
+  extremo a extremo hub + 2 clientes con fake: buscar → descargar 5 MB → cortar la conexión al 40 % → reanudar →
+  bytes idénticos; petición de un id de un chat no compartido → `denied`.
+- [ ] **5.4** `upnp.py`: al arrancar intentar abrir `peer_port` TCP con `async-upnp-client` (IGD); si falla, seguir
+  (quedan la inversa y el relay) y mostrar el estado "Puerto abierto: sí/no/UPnP". Cerrar el mapeo al salir.
+- [ ] **5.5** Borrar el prototipo (`index.py`, `node.py`, `tg.py`, `test_local.py`) cuando todo lo anterior pase.
+
+### Fase 6 — GUI (PySide6)
+- [ ] **6.1** `gui/app.py`: `QApplication` + `qasync.QEventLoop`, arrancar `App`, cierre limpio (desconectar
+  Telegram, hub, UPnP).
+- [ ] **6.2** `wizard.py`: api_id/hash → teléfono → código → 2FA → cuenta tgshare (registro/login). Errores en
+  línea (código incorrecto, nombre en uso).
+- [ ] **6.3** `chat_selector.py`: tabla con checkbox, título, tipo, protegido (deshabilitado con tooltip), alias
+  editable, tipos de archivo; filtro por texto; botón "Guardar e indexar". Aviso la primera vez que se marca un
+  grupo **privado**: "su contenido será visible para cualquier usuario de tgshare".
+- [ ] **6.4** `shared_tab.py`: árbol (7.5) con totales, progreso de indexado, botones "Elegir chats",
+  "Reindexar", "Exportar lista".
+- [ ] **6.5** `search_tab.py`: pestañas por búsqueda, tabla (usuario, carpeta, archivo, tamaño, duración, huecos,
+  cola), filtros (tamaño mínimo, tipo), doble clic o menú contextual: descargar / explorar usuario / ignorar usuario.
+- [ ] **6.6** `browse_tab.py`: árbol del usuario remoto; descargar archivo o carpeta entera.
+- [ ] **6.7** `transfers_tab.py`: descargas y subidas (estado, %, velocidad, peer); pausar/reanudar/cancelar/abrir carpeta.
+- [ ] **6.8** `settings_dialog.py`: carpeta de descargas, puerto, UPnP, huecos de subida, límites de velocidad, límite
+  diario de Telegram, tamaño de caché, hub, usuarios ignorados. Barra de estado: hub conectado, Telegram conectado,
+  puerto abierto, n.º de archivos compartidos. Bandeja del sistema.
+  *Acepta de la fase:* prueba manual con 2 PCs (o 2 instancias con distinto `--data-dir`) contra un hub local:
+  elegir chats, ver la lista, buscar desde el otro, descargar. Anotar el resultado en el registro.
+
+### Fase 7 — Robustez
+- [ ] **7.1** Opción de arranque `--data-dir` para varias instancias. Reconexiones de Telegram (`TelegramUnavailable`
+  → reintento), de hub y del listener.
+- [ ] **7.2** Telegram migra un grupo a supergrupo (cambia el id): detectar `migrated_to` en `list_chats` y mover
+  `shared/alias/types` al nuevo chat, reindexando.
+- [ ] **7.3** Pruebas de carga del hub: 500 clientes simulados haciendo búsquedas (script en `tests/load/`, no en el
+  CI). Medir latencia; si una búsqueda tarda más de 2 s, documentarlo aquí.
+
+### Fase 8 — Distribución
+- [ ] **8.1** PyInstaller (`--windowed`, icono, incluir los plugins de Qt), probado en un Windows sin Python.
+- [ ] **8.2** `deploy/Dockerfile.hub` + `deploy/Caddyfile` (WSS en 443 → hub 8765; puerto del relay expuesto).
+  README con instalación de cliente y hub.
+
+### Fase 9 — Opcional (no empezar sin que el usuario lo pida)
+- Compartir también carpetas locales (como Soulseek normal).
+- Descarga desde varias fuentes por `key` (mismo archivo en varios peers).
+- Salas de chat y mensajes privados, lista de deseos (búsquedas automáticas periódicas).
+- **Modo transferencia por Telegram:** U reenvía el mensaje directamente a la cuenta de Telegram de D (instantáneo,
+  sin ancho de banda para nadie). Requiere que ambos acepten revelar su Telegram entre sí y está limitado por
+  el antispam (`PEER_FLOOD`).
+
+---
+
+## 9. Lista de comprobación de seguridad y privacidad
+- [ ] El teléfono, el id y el @usuario de Telegram nunca salen del PC (revisar todos los mensajes de la sección 6).
+- [ ] `telegram.session`, `api_hash` y contraseñas nunca en logs (filtro de logging que oculte esas claves).
+- [ ] Peers solo piden por `files.id` validado contra chats compartidos (6.2).
+- [ ] Nombres remotos saneados y destino confinado a `download_dir` (7.6).
+- [ ] `MAX_FRAME` en peer, `max_size` en el hub, timeouts en todas las lecturas de red.
+- [ ] Tokens de conexión ligados a (A, B) y con caducidad; `hello` con token desconocido → cerrar.
+- [ ] Hub: argon2id, rate limits, sin guardar búsquedas ni IPs en disco.
+- [ ] La conexión con el hub va cifrada (WSS). Las transferencias P2P van **en claro** en el MVP: avisarlo en el README
+  (Fase 9+: TLS entre peers).
+
+## 10. Riesgos (decírselo al usuario en el README y en el asistente)
+1. **Cuenta de Telegram:** la app actúa como cliente no oficial (userbot) y descarga en nombre de desconocidos.
+   Un uso intensivo puede provocar límites o el bloqueo de la cuenta. Mitigación: límite diario, respetar
+   FloodWait, 1 indexado a la vez, recomendar una cuenta secundaria.
+2. **Derechos de autor y privacidad:** compartir contenido de grupos privados con extraños puede violar la
+   confianza de sus miembros y derechos de terceros. Cada usuario es responsable de lo que comparte. Los chats con
+   contenido protegido se excluyen siempre.
+3. **Quien opere el hub:** el relay transmite contenido. Se puede desactivar en la config del hub (`relay_enabled=false`).
+4. **`api_id`:** cada usuario usa el suyo (lo pide el asistente). No incluir uno en el ejecutable.
+5. **Escala:** repartir búsquedas a todos los conectados vale para cientos o pocos miles de usuarios. Si se
+   supera, hará falta otra arquitectura (supernodos o un índice distribuido): revisar con Opus.
+
+## 11. Convenciones
+- `asyncio` en todo; nada bloqueante en el loop (disco pesado o hash → `asyncio.to_thread`).
+- Anotaciones de tipo, `ruff` limpio, `logging` (nunca `print` fuera de la CLI).
+- Tests: puertos con `port=0`, carpetas con `tmp_path`, sin red externa. El hub y los clientes de prueba, en proceso.
+- Mensajes de la UI en español.
+
+## 12. Prototipo v0 (qué aprovechar)
+- `node.py`: `send/recv` → `common/framing.py`; la lógica de reanudación con `.part` de `download()` → `downloads.py`.
+- `tg.py`: la idea de clave `tg-<document.id>` e indexar solo metadatos (se mantienen).
+- `test_local.py`: el patrón de test con varios nodos en localhost → `tests/test_e2e.py`.
+- La búsqueda por inundación y la tabla de peers **se abandonan** (D1). Plan antiguo: `docs/PLAN_v0.md`.
+
+## Referencias
+- Protocolo Soulseek (colas, conexiones indirectas): <https://nicotine-plus.org/doc/SLSKPROTOCOL.html>
+- Telethon: <https://docs.telethon.dev/> · Descarga en MTProto (alineado de offsets): <https://core.telegram.org/api/files>
+- qasync: <https://github.com/CabbageDevelopment/qasync> · FTS5: <https://www.sqlite.org/fts5.html>
+
+---
+
+## Registro de cambios
+- 2026-12-17 — Prototipo v0: índice SQLite, nodo P2P por inundación, indexador Telethon sin probar. `test_local.py` pasa.
+- 2026-12-17 — Plan v1 (Opus): rediseño a hub + P2P + relay, GUI PySide6, selección de chats, índice virtual con FTS5. Plan anterior en `docs/PLAN_v0.md`.
+- 2026-12-17 — Fase 0 completa (0.1–0.3). Estructura de `tgshare/` con docstrings, `pyproject.toml` (setuptools, `.venv` local), `framing.py` (`MAX_FRAME`, `FrameTooLarge`; recv comprueba la longitud antes de leer el cuerpo), `config.py` + `logs.py` (nuevo archivo no previsto en la sección 4; incluye `SecretFilter` para la lista de seguridad), `names.py` (+ `confine()` anti path traversal), `protocol.py` (dataclass por mensaje, `parse_hub`/`parse_peer`, `RelayHello` sin campo `t` según 6.3). `pip install -e .[dev,gui,hub]` OK en Python 3.14 (PySide6 6.12, Telethon 1.46, cryptg 0.6); 97 tests pasan, `ruff` limpio. El prototipo v0 (`index.py`, `node.py`, `tg.py`, `test_local.py`) sigue en la raíz, excluido de ruff y de pytest hasta la tarea 5.5.

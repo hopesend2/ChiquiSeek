@@ -1,0 +1,1 @@
+"""Árbol de compartidos."""
