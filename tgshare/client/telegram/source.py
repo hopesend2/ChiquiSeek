@@ -47,6 +47,7 @@ class TgChat:
     kind: str  # group | supergroup | channel
     protected: bool  # noforwards
     members: int | None
+    migrated_to: int | None = None  # id del supergrupo al que se migró este grupo básico
 
 
 @dataclass

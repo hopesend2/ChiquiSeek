@@ -48,5 +48,6 @@ select = ["E", "F", "I", "UP", "B", "ASYNC"]
 ignore = ["ASYNC240"]  # stat/exists/unlink sobre archivos locales: coste despreciable
 
 [tool.ruff.lint.per-file-ignores]
+"tests/load/*" = ["E501"]
 "tgshare/client/gui/*" = ["E501"]  # código de construcción de widgets
 "tests/*" = ["ASYNC109", "ASYNC110"]  # los helpers de test llevan `timeout` y sondean con sleep

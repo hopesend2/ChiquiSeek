@@ -34,10 +34,13 @@ GB = 1024**3
 
 class App:
     def __init__(self, paths: Paths, cfg: Config, source_factory, bus: EventBus | None = None, *,
-                 hub_backoff: tuple[float, float] = (1.0, 60.0), upnp_factory=UpnpMapper):
+                 hub_backoff: tuple[float, float] = (1.0, 60.0), upnp_factory=UpnpMapper,
+                 tg_retry: tuple[float, float] = (5.0, 120.0)):
         self.paths, self.cfg, self.bus = paths, cfg, bus or EventBus()
         self._source_factory = source_factory
         self._hub_backoff = hub_backoff
+        self._tg_retry = tg_retry
+        self._retry_task: asyncio.Task | None = None
         self._upnp_factory = upnp_factory
         self.db: Database | None = None
         self.source: TelegramSource | None = None
@@ -133,7 +136,24 @@ class App:
                 self._set_tg("need_login")
         except TelegramUnavailable as e:
             self._set_tg("offline", str(e))
+            self._schedule_tg_retry()
         return self.tg_state
+
+    def _schedule_tg_retry(self) -> None:
+        """Sin conexión con Telegram: reintenta con espera creciente hasta conectar."""
+        if self._retry_task is not None and not self._retry_task.done():
+            return
+
+        async def loop() -> None:
+            delay, top = self._tg_retry
+            while self.tg_state == "offline":
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, top)
+                await self.connect_telegram()
+
+        self._retry_task = asyncio.ensure_future(loop())
+        self._tasks.add(self._retry_task)
+        self._retry_task.add_done_callback(self._tasks.discard)
 
     async def send_code(self, phone: str) -> None:
         await self.source.send_code(phone)
@@ -160,8 +180,10 @@ class App:
             await self.indexer.refresh_chats()
         except TelegramUnavailable as e:
             self._set_tg("offline", str(e))
+            self._schedule_tg_retry()
             return
         self.bus.emit(SharesChanged())
+        self.reindex()  # archivos nuevos desde la última vez (incremental) y chats migrados
 
     async def list_chats(self) -> list[Any]:
         """Chats del usuario (refresca desde Telegram si hay sesión; si no, los últimos conocidos)."""
@@ -191,6 +213,7 @@ class App:
                 await self.indexer.index_all()
             except TelegramUnavailable as e:
                 self._set_tg("offline", str(e))
+                self._schedule_tg_retry()
 
         self._spawn(run())
 

@@ -35,7 +35,14 @@ class Indexer:
 
     async def refresh_chats(self) -> None:
         """Al arrancar: los chats compartidos que ya no aparecen quedan available=0."""
-        await self.db.upsert_chats(await self.source.list_chats())
+        chats = await self.source.list_chats()
+        await self.db.upsert_chats(chats)
+        moved = [c.chat_id for c in chats
+                 if c.migrated_to and await self.db.migrate_chat(c.chat_id, c.migrated_to)]
+        for old in moved:
+            log.info("el chat %s migró a supergrupo: se mueve lo compartido", old)
+        if moved:
+            self.bus.emit(SharesChanged())
 
     async def index_all(self) -> None:
         for chat in await self.db.list_chats(shared_only=True):

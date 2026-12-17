@@ -52,10 +52,12 @@ class Session:
     def key(self) -> str:
         return self.user.lower()
 
-    def send(self, msg: Message) -> None:
-        """Encola un mensaje. Un cliente que no lee (cola llena) se desconecta."""
+    def send(self, msg: Message | str) -> None:
+        """Encola un mensaje (o un JSON ya serializado, para difundir sin repetir el trabajo).
+
+        Un cliente que no lee (cola llena) se desconecta."""
         try:
-            self.out.put_nowait(msg.to_dict())
+            self.out.put_nowait(msg if isinstance(msg, str) else msg.to_dict())
         except asyncio.QueueFull:
             log.warning("cola llena: se desconecta a un cliente lento")
             self.close(1008, "slow consumer")
@@ -180,7 +182,8 @@ class HubServer:
     async def _writer(self, sess: Session) -> None:
         try:
             while True:
-                await sess.ws.send(json.dumps(await sess.out.get(), ensure_ascii=False))
+                item = await sess.out.get()
+                await sess.ws.send(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False))
         except (ConnectionClosed, asyncio.CancelledError):
             pass
 
@@ -279,7 +282,8 @@ class HubServer:
         if not self._register(self.searches, m.tok, (sess.key,)):
             sess.send(P.Error("bad_token", "search"))
             return
-        out = P.SearchIn(m.tok, sess.user, m.q)
+        # se serializa una sola vez para todos los destinatarios
+        out = json.dumps(P.SearchIn(m.tok, sess.user, m.q).to_dict(), ensure_ascii=False)
         for other in self.sessions.values():
             if other is not sess:
                 other.send(out)

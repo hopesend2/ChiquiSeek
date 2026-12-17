@@ -88,6 +88,8 @@ class Table:
                 item = item.get_item()
             else:
                 label = li.get_child()
+                if isinstance(item, Gtk.TreeListRow):
+                    item = item.get_item()
             cells = item.cells() if isinstance(item, TreeRow) else item.data.cells()
             label.set_text(cells[idx])
 

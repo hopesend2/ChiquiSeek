@@ -221,6 +221,16 @@ class Database:
             if old_f != new_f:
                 await self._refresh_fts_folder(chat_id, old_f, new_f)
 
+    async def migrate_chat(self, old_id: int, new_id: int) -> bool:
+        """El grupo `old_id` pasó a ser el supergrupo `new_id`: éste hereda shared/alias/types y el viejo
+        deja de compartirse (su índice se conserva). Devuelve True si hay que indexar el nuevo."""
+        old, new = await self.get_chat(old_id), await self.get_chat(new_id)
+        if old is None or new is None or not old["shared"] or new["shared"] or new["protected"]:
+            return False
+        await self.set_shared(new_id, True, alias=old["alias"] or "", types=old["types"].split(","))
+        await self.set_shared(old_id, False)
+        return True
+
     async def shared_chat_ids(self) -> set[int]:
         cur = await self.conn.execute("SELECT chat_id FROM chats WHERE shared=1 AND available=1")
         rows = await cur.fetchall()

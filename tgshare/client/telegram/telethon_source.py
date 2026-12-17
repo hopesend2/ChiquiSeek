@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from telethon import TelegramClient, errors, events
+from telethon import TelegramClient, errors, events, utils
 from telethon.tl import types as T
 
 from ...common.names import safe_filename
@@ -44,6 +44,14 @@ def chat_kind(entity: Any) -> str:
     if getattr(entity, "megagroup", False):
         return "supergroup"
     return "group"
+
+
+def migrated_id(entity: Any) -> int | None:
+    """Id marcado del supergrupo al que migró un grupo básico (None si no migró)."""
+    mt = getattr(entity, "migrated_to", None)
+    if mt is None:
+        return None
+    return utils.get_peer_id(T.PeerChannel(mt.channel_id))
 
 
 def to_tgfile(m: Any, chat_id: int | None = None) -> TgFile | None:
@@ -163,6 +171,7 @@ class TelethonSource:
                     kind=chat_kind(e),
                     protected=bool(getattr(e, "noforwards", False)),
                     members=getattr(e, "participants_count", None),
+                    migrated_to=migrated_id(e),
                 )
             )
         return out
