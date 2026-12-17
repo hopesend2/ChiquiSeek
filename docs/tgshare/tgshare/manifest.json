@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 3,
+  "name": "tgshare",
+  "namespace": "Tgshare",
+  "files": [
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [
+    {
+      "name": "Ventana",
+      "group": "Pantallas"
+    }
+  ],
+  "assetGroups": []
+}

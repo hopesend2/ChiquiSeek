@@ -24,6 +24,7 @@ from gi.repository import Adw, GLib  # noqa: E402
 
 from tgshare.client.config import Config, Paths  # noqa: E402
 from tgshare.client.core import App  # noqa: E402
+from tgshare.client.gui import style  # noqa: E402
 from tgshare.client.gui.bridge import AsyncBridge  # noqa: E402
 from tgshare.client.gui.chat_selector import ChatSelector  # noqa: E402
 from tgshare.client.gui.context import GuiContext  # noqa: E402
@@ -105,6 +106,7 @@ def main() -> int:
     ctx = GuiContext(bruno, bridge)
 
     def activate(a: Adw.Application) -> None:
+        style.install()
         win = MainWindow(a, ctx, lambda: False, a.quit)
         win.present()
         # 1. búsqueda

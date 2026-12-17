@@ -41,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from ..cli import default_source_factory
     from ..core import App
+    from . import style
     from .bridge import AsyncBridge
     from .context import GuiContext
     from .main_window import MainWindow
@@ -81,6 +82,7 @@ def main(argv: list[str] | None = None) -> int:
             win.set_visible(True)
             win.present()
             return
+        style.install()
         win = MainWindow(app, ctx, lambda: state["tray"] is not None and not state["quitting"], quit_)
         state["win"] = win
         state["tray"] = try_make_tray(post, lambda: (win.set_visible(True), win.present()), quit_)

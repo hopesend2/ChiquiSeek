@@ -1,0 +1,83 @@
+<!-- @dsCard group="Pantallas" height=460 subtitle="Ventana principal: cabecera con estado, pestañas, tabla de resultados y transferencias" -->
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --bg-000:#fbf9f4; --bg-100:#f6f3ec; --bg-200:#ece7dc; --line:#d9d2c4;
+    --ink:#1f2a2e; --ink-muted:#55626a; --accent:#a8482a; --on-accent:#ffffff;
+    --accent-soft:#f3dcd0; --success:#22663d; --warning:#8a5a00; --error:#a32424; --info:#2f5d7c;
+    --r-sm:6px; --r-md:10px; --sans:"Adwaita Sans","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+    --mono:"Adwaita Mono","Cascadia Mono",Consolas,monospace;
+  }
+  [data-theme="dark"] {
+    --bg-000:#232a2e; --bg-100:#1c2124; --bg-200:#14181a; --line:#3a4348;
+    --ink:#ece7df; --ink-muted:#a3adb2; --accent:#f5b894; --on-accent:#1c2124;
+    --accent-soft:#3a2e28; --success:#7fd19b; --warning:#f2c46d; --error:#f08a8a; --info:#8cc4e6;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:var(--sans); color:var(--ink); background:var(--bg-100); font-size:14px; }
+  .win { width:100%; height:440px; display:grid; grid-template-rows:52px 1fr 28px; background:var(--bg-100); }
+  header { display:flex; align-items:center; gap:16px; padding:0 16px; background:var(--bg-000); border-bottom:1px solid var(--line); }
+  .brand { font-weight:700; font-size:15px; display:flex; align-items:center; gap:8px; }
+  .brand i { width:10px; height:10px; border-radius:50%; background:var(--accent); display:inline-block; }
+  .tabs { display:flex; gap:4px; }
+  .tab { padding:6px 10px; border-radius:var(--r-sm); font-size:13px; color:var(--ink-muted); }
+  .tab.on { background:var(--accent); color:var(--on-accent); font-weight:700; }
+  .status { margin-left:auto; display:flex; gap:8px; align-items:center; font-size:12px; }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:var(--bg-200); color:var(--ink); }
+  .dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+  .main { display:grid; grid-template-columns:1fr; padding:16px; gap:12px; overflow:hidden; }
+  .bar { display:flex; gap:8px; align-items:center; }
+  .field { flex:1; padding:8px 12px; border-radius:var(--r-sm); background:var(--bg-000); border:1px solid var(--line); color:var(--ink-muted); }
+  .btn { padding:8px 14px; border-radius:var(--r-sm); border:1px solid var(--line); background:var(--bg-000); color:var(--ink); font-size:13px; }
+  .btn.primary { background:var(--accent); color:var(--on-accent); border-color:var(--accent); font-weight:700; }
+  .sum { color:var(--ink-muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; background:var(--bg-000); border-radius:var(--r-md); overflow:hidden; border:1px solid var(--line); }
+  th { text-align:left; font-size:12px; font-weight:400; color:var(--ink-muted); padding:6px 10px; border-bottom:1px solid var(--line); }
+  td { font-size:13px; padding:0 10px; height:28px; border-bottom:1px solid var(--line); }
+  td.num, th.num { text-align:right; font-family:var(--mono); font-size:13px; }
+  tr.sel td { background:var(--accent-soft); }
+  .st { display:inline-flex; align-items:center; gap:6px; }
+  .foot { display:flex; gap:16px; align-items:center; padding:0 16px; background:var(--bg-200); font-size:12px; color:var(--ink-muted); }
+  .foot b { color:var(--ink); font-weight:400; }
+</style>
+</head>
+<body>
+<div class="win" role="img" aria-label="Ventana principal de tgshare">
+  <header>
+    <div class="brand"><i></i>tgshare</div>
+    <nav class="tabs" aria-label="Secciones">
+      <span class="tab on">Buscar</span><span class="tab">Compartidos</span><span class="tab">Explorar</span>
+      <span class="tab">Transferencias</span><span class="tab">Deseos</span><span class="tab">Chat</span>
+    </nav>
+    <div class="status">
+      <span class="pill"><span class="dot" style="background:var(--success)"></span>Hub · conectado como david</span>
+      <span class="pill"><span class="dot" style="background:var(--warning)"></span>Telegram · falta sesión</span>
+    </div>
+  </header>
+  <div class="main">
+    <div class="bar">
+      <div class="field">clean_architecture.pdf</div>
+      <button class="btn primary">Buscar</button>
+      <span class="sum">184 de 1 932 resultados</span>
+    </div>
+    <table>
+      <thead><tr><th>Usuario</th><th>Archivo</th><th class="num">Tamaño</th><th class="num">Huecos</th><th class="num">Cola</th></tr></thead>
+      <tbody>
+        <tr class="sel"><td>alicia</td><td>Libros / clean_architecture.pdf</td><td class="num">12,4 MB</td><td class="num">0</td><td class="num">2</td></tr>
+        <tr><td>bruno</td><td>Libros / clean_architecture.pdf</td><td class="num">12,4 MB</td><td class="num">1</td><td class="num">0</td></tr>
+        <tr><td>alicia</td><td>Docs / clean_architecture_es.pdf</td><td class="num">9,8 MB</td><td class="num">0</td><td class="num">0</td></tr>
+      </tbody>
+    </table>
+    <div class="bar" style="font-size:12px">
+      <span class="st" style="color:var(--info)">↓ Descargando · directo</span>
+      <span class="st" style="color:var(--warning)">❚❚ Pausada · límite diario</span>
+      <span class="st" style="color:var(--success)">✔ Terminada · relé</span>
+    </div>
+  </div>
+  <div class="foot"><span>Puerto <b>abierto (UPnP)</b></span><span>Compartidos <b>1 240 archivos</b></span></div>
+</div>
+</body>
+</html>

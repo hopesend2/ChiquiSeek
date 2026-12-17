@@ -3,7 +3,7 @@
 Inventario de todas las ventanas, pestañas y diálogos de la GUI actual, con sus datos, acciones, estados y
 restricciones técnicas, para poder rediseñarlos con otra identidad visual **sin cambiar el comportamiento**.
 
-- Estado actual: **Adwaita por defecto**, sin hoja de estilos propia (ver §9). Todo el texto está en español.
+- Estado: el rediseño «papel» (docs/tgshare/tgshare) ya está aplicado vía `gui/style.py` (CSS de GTK generado desde los tokens, tema claro/oscuro automático). Las secciones sobre «estilo actual» describen el punto de partida original. Todo el texto está en español.
 - Capturas reales en [`docs/ui/`](ui/) (generadas con `python tests/gui_smoke.py --shots docs/ui`; ver §11).
 - Código: `tgshare/client/gui/`. La lógica sin GTK está en `gui/models.py` (testeada) y no hay que tocarla
   para un cambio visual.

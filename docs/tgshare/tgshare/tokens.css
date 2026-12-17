@@ -1,0 +1,93 @@
+/* tgshare — generated from tokens.json */
+:root, [data-theme="light"] {
+  --bg-000: #fbf9f4; /* Superficie elevada: tablas, diálogos, tarjetas. */
+  --bg-100: #f6f3ec; /* Fondo de página y de ventana principal. */
+  --bg-200: #ece7dc; /* Barra lateral del chat, pie de estado. */
+  --line: #d9d2c4; /* Separadores y bordes decorativos. No es indicador de foco. */
+  --ink: #1f2a2e; /* Texto principal sobre bg-000 y bg-100. */
+  --ink-muted: #55626a; /* Metadatos, pie, texto secundario sobre bg-000 y bg-100. */
+  --accent: #a8482a; /* Botón primario, pestaña activa, foco. */
+  --on-accent: #ffffff; /* Texto sobre accent. */
+  --accent-soft: #f3dcd0; /* Selección de fila, chip activo, avatar propio. */
+  --success: #22663d; /* Transferencia terminada, hub conectado. */
+  --warning: #8a5a00; /* Pausada, límite diario, Telegram sin sesión. */
+  --error: #a32424; /* Fallida, desconectado, error de formulario. */
+  --info: #2f5d7c; /* Descargando, subiendo, conexión directa. */
+}
+[data-theme="dark"] {
+  --bg-000: #232a2e;
+  --bg-100: #1c2124;
+  --bg-200: #14181a;
+  --line: #3a4348;
+  --ink: #ece7df;
+  --ink-muted: #a3adb2;
+  --accent: #f5b894;
+  --on-accent: #1c2124;
+  --accent-soft: #3a2e28;
+  --success: #7fd19b;
+  --warning: #f2c46d;
+  --error: #f08a8a;
+  --info: #8cc4e6;
+}
+:root {
+  --space-1: 4px; /* Separación mínima entre icono y texto. */
+  --space-2: 8px; /* Margen estándar entre controles. */
+  --space-3: 12px; /* Separación entre grupos de botones. */
+  --space-4: 16px; /* Padding de diálogos y tarjetas. */
+  --space-5: 24px; /* Separación entre bloques de una página. */
+  --space-6: 32px; /* Márgenes de páginas de primera ejecución. */
+  --radius-sm: 6px; /* Botones, chips, campos. */
+  --radius-md: 10px; /* Tarjetas de lista, diálogos. */
+  --radius-lg: 14px; /* Superficies grandes. */
+  --radius-pill: 999px; /* Contadores y pastillas de estado. */
+  --font-sans: "Adwaita Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Adwaita Mono", "Cascadia Mono", Consolas, monospace;
+  --text-title: 700 20px/26px var(--font-sans); /* Título de página y de diálogo. */
+  --text-heading: 700 15px/22px var(--font-sans); /* Encabezado de bloque. */
+  --text-body: 400 14px/20px var(--font-sans); /* Texto de formularios, mensajes y chat. */
+  --text-table: 400 13px/18px var(--font-sans); /* Celdas de tabla. */
+  --text-caption: 400 12px/16px var(--font-sans); /* Metadatos, pie de estado, hora de chat. */
+  --text-figure: 400 13px/18px var(--font-mono); /* Tamaños, duraciones, velocidades y porcentajes en tablas. */
+}
+.title {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.heading {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.table {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.figure {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}

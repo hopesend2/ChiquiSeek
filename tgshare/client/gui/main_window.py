@@ -16,6 +16,7 @@ from .context import GuiContext  # noqa: E402
 from .search_tab import SearchTab  # noqa: E402
 from .settings_dialog import SettingsDialog  # noqa: E402
 from .shared_tab import SharedTab  # noqa: E402
+from .style import StatusPill  # noqa: E402
 from .transfers_tab import TransfersTab  # noqa: E402
 from .wishlist_tab import WishlistTab  # noqa: E402
 from .wizard import Wizard  # noqa: E402
@@ -34,7 +35,7 @@ def ctx_toast(ctx: GuiContext) -> Callable[[str], None]:
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, ctx: GuiContext, can_hide: Callable[[], bool],
                  quit_: Callable[[], None]):
-        super().__init__(application=app, default_width=1100, default_height=700, title="tgshare")
+        super().__init__(application=app, default_width=1240, default_height=700, title="tgshare")
         self.ctx, self._can_hide, self._quit = ctx, can_hide, quit_
         self.overlay = Adw.ToastOverlay()
         ctx.toast = lambda msg: self.overlay.add_toast(Adw.Toast(title=msg, timeout=5))
@@ -61,16 +62,20 @@ class MainWindow(Adw.ApplicationWindow):
         menu.append("Cuenta y Telegram…", "win.wizard")
         menu.append("Salir", "win.quit")
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu))
+        self.hub_l = StatusPill("Hub: desconectado", "err")
+        self.tg_l = StatusPill(TG_TEXT["no_api"], "warn")
+        header.pack_end(self.tg_l)
+        header.pack_end(self.hub_l)
         for name, fn in [("settings", lambda *_: SettingsDialog(self, ctx).present()),
                          ("wizard", lambda *_: self.show_wizard("api")), ("quit", lambda *_: quit_())]:
             act = Gio.SimpleAction.new(name, None)
             act.connect("activate", fn)
             self.add_action(act)
 
-        self.hub_l, self.tg_l = Gtk.Label(label="Hub: desconectado"), Gtk.Label(label=TG_TEXT["no_api"])
         self.port_l, self.files_l = Gtk.Label(label="Puerto: …"), Gtk.Label(label="0 archivos compartidos")
         status = Gtk.Box(spacing=18, margin_start=12, margin_end=12, margin_top=4, margin_bottom=4)
-        for lbl in (self.hub_l, self.tg_l, self.port_l, self.files_l):
+        status.add_css_class("status-bar")
+        for lbl in (self.port_l, self.files_l):
             lbl.add_css_class("dim-label")
             status.append(lbl)
 
@@ -82,20 +87,37 @@ class MainWindow(Adw.ApplicationWindow):
         self.set_content(self.overlay)
 
         ctx.on(HubStatus, self._on_hub)
-        ctx.on(TelegramStatus, lambda e: self.tg_l.set_text(TG_TEXT.get(e.state, e.state)))
+        ctx.on(TelegramStatus, lambda e: self._set_tg(e.state))
         ctx.on(PortStatus, lambda e: self.port_l.set_text(
             PORT_TEXT.get(e.status, e.status) + (f" {e.port}" if e.port else "")))
         ctx.on(SharesChanged, lambda _e: self._count_files())
-        self.tg_l.set_text(TG_TEXT[ctx.app.tg_state])
+        self._set_tg(ctx.app.tg_state)
+        self._sync_initial()
         self._count_files()
         self.connect("close-request", self._on_close)
 
     # ───── estado ─────
+    def _sync_initial(self) -> None:
+        """Los eventos pudieron emitirse antes de crear la ventana: lee el estado actual del núcleo."""
+        app = self.ctx.app
+        hub = app.hub
+        if hub is not None and hub.connected.is_set():
+            self._on_hub(HubStatus(True, hub.user, hub.ip))
+        port = app.listener.port if app.listener else 0
+        status = app.upnp.status if app.upnp else None
+        if status:
+            self.port_l.set_text(PORT_TEXT.get(status, status) + (f" {port}" if port else ""))
+
+    def _set_tg(self, state: str) -> None:
+        level = {"connected": "ok", "offline": "err"}.get(state, "warn")
+        self.tg_l.set_state(TG_TEXT.get(state, state), level)
+
     def _on_hub(self, e: HubStatus) -> None:
         if e.connected:
-            self.hub_l.set_text(f"Hub: conectado como {e.user}")
+            self.hub_l.set_state(f"Hub: {e.user}", "ok")
+            self.hub_l.set_tooltip_text(f"Conectado al hub como {e.user}")
         else:
-            self.hub_l.set_text("Hub: desconectado" + (f" ({e.reason})" if e.reason else ""))
+            self.hub_l.set_state("Hub: desconectado" + (f" ({e.reason})" if e.reason else ""), "err")
 
     def _count_files(self) -> None:
         async def n() -> int:
