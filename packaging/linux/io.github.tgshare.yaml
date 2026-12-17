@@ -1,0 +1,43 @@
+# Flatpak de tgshare. Construir e instalar:
+#   flatpak install --user flathub org.gnome.Platform//48 org.gnome.Sdk//48
+#   flatpak-builder --user --install --force-clean build-flatpak packaging/linux/io.github.tgshare.yaml
+#   flatpak run io.github.tgshare
+# El módulo de dependencias descarga de PyPI durante la construcción (--share=network): vale para uso
+# local. Para publicar en Flathub habría que generar las fuentes fijadas con flatpak-pip-generator.
+app-id: io.github.tgshare
+runtime: org.gnome.Platform
+runtime-version: "48"
+sdk: org.gnome.Sdk
+command: tgshare-gui
+
+finish-args:
+  - --share=network          # hub, Telegram y conexiones entre usuarios
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=xdg-download   # carpeta de descargas elegible en Ajustes
+  - --filesystem=xdg-documents  # idem y para «Exportar lista»
+
+modules:
+  - name: python-deps
+    buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+    build-commands:
+      - pip3 install --prefix=/app --no-cache-dir telethon async-upnp-client pyaes rsa platformdirs tomli-w aiosqlite "websockets>=12"
+
+  - name: tgshare
+    buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+    build-commands:
+      - pip3 install --prefix=/app --no-cache-dir --no-deps .
+      - install -Dm644 packaging/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.tgshare.svg
+      - install -Dm644 packaging/linux/io.github.tgshare.desktop /app/share/applications/io.github.tgshare.desktop
+      - install -Dm644 packaging/linux/io.github.tgshare.metainfo.xml /app/share/metainfo/io.github.tgshare.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..

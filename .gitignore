@@ -10,3 +10,6 @@ dist/
 *.session
 *.db
 config.toml
+deploy/.env
+build/
+dist/

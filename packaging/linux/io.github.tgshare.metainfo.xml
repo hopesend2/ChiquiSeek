@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tgshare</id>
+  <name>tgshare</name>
+  <summary>Comparte los archivos de tus grupos y canales de Telegram</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <description>
+    <p>Red de intercambio al estilo SoulseekQt cuyo contenido sale de tus grupos y canales de Telegram. Solo se comparte un índice; los archivos se envían bajo demanda, directamente entre usuarios.</p>
+    <p>Usa tu propia cuenta de Telegram (se recomienda una secundaria). Las transferencias entre usuarios no van cifradas.</p>
+  </description>
+  <launchable type="desktop-id">io.github.tgshare.desktop</launchable>
+  <releases>
+    <release version="0.1.0" date="2026-12-17"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

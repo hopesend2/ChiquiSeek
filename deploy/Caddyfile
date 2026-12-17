@@ -1,0 +1,13 @@
+# TLS automático (Let's Encrypt) y proxy de WebSocket hacia el hub.
+# HUB_DOMAIN lo define docker-compose.yml (.env). Caddy añade X-Forwarded-For; el hub solo lo cree si la
+# conexión llega desde la IP de Caddy (--trusted-proxy, fijada en docker-compose.yml).
+{$HUB_DOMAIN} {
+	encode off
+	reverse_proxy hub:8765 {
+		# conexiones largas: no cortar el WebSocket por inactividad del proxy
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}

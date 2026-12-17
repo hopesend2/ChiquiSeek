@@ -35,8 +35,8 @@ def main(argv: list[str] | None = None) -> int:
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
         from gi.repository import Adw, GLib
-    except (ImportError, ValueError):
-        print(MISSING_GTK, file=sys.stderr)
+    except (ImportError, ValueError) as e:
+        print(MISSING_GTK + f"\nDetalle: {e!r}", file=sys.stderr)
         return 2
 
     from ..cli import default_source_factory

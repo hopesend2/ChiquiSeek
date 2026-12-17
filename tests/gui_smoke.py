@@ -78,7 +78,6 @@ def main() -> int:
 
     app = Adw.Application(application_id="io.github.tgshare.smoke")
     ctx = GuiContext(bruno, bridge)
-    steps: list = []
 
     def activate(a: Adw.Application) -> None:
         win = MainWindow(a, ctx, lambda: False, a.quit)

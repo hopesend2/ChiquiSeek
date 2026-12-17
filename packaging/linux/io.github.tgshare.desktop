@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=tgshare
+GenericName=Compartir archivos de Telegram
+Comment=Comparte los archivos de tus grupos y canales de Telegram
+Exec=tgshare-gui
+Icon=io.github.tgshare
+Terminal=false
+Categories=Network;FileTransfer;P2P;GTK;
+Keywords=telegram;compartir;p2p;soulseek;
+StartupNotify=true
