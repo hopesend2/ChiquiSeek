@@ -25,7 +25,7 @@ def test_login_flow_with_2fa(tmp_path, monkeypatch, capsys):
     answers = iter(["777", "S3CR3T", "+34600000000", "12345", "pw"])
     monkeypatch.setattr(cli, "ask", lambda prompt, secret=False: next(answers))
     src = FakeTelegramSource(password="pw")
-    assert run(tmp_path, "tg-login", source=src) == 0
+    assert run(tmp_path, "tg-login", "--phone", source=src) == 0
     assert src.authorized
     cfg = load_config(Paths(tmp_path))
     assert (cfg.api_id, cfg.api_hash) == (777, "S3CR3T")
@@ -37,7 +37,7 @@ def test_login_bad_code(tmp_path, monkeypatch, capsys):
     answers = iter(["+34600000000", "00000"])
     monkeypatch.setattr(cli, "ask", lambda prompt, secret=False: next(answers))
     src = FakeTelegramSource()
-    assert run(tmp_path, "tg-login", source=src) == 1
+    assert run(tmp_path, "tg-login", "--phone", source=src) == 1
     assert "Código incorrecto" in capsys.readouterr().err and not src.authorized
 
 
@@ -205,3 +205,19 @@ def test_fetch_errors(tmp_path, capsys):
     assert run(tmp_path, "fetch", "1", str(tmp_path / "a"), source=src) == 1
     assert "ya no existe" in capsys.readouterr().err
     assert run(tmp_path, "fetch", "1", str(tmp_path / "a"), source=src) == 1  # ahora figura como borrado
+
+
+def test_login_qr_default(tmp_path, monkeypatch, capsys):
+    with_api(tmp_path)
+    src = FakeTelegramSource()
+    src.qr_refreshes = 2  # el primer QR caduca y se muestra otro
+    assert run(tmp_path, "tg-login", source=src) == 0
+    out = capsys.readouterr().out
+    assert src.authorized and out.count("tg://login?token=") == 2 and "Vincular dispositivo" in out
+
+
+def test_login_qr_with_2fa(tmp_path, monkeypatch):
+    with_api(tmp_path)
+    monkeypatch.setattr(cli, "ask", lambda prompt, secret=False: "pw")
+    src = FakeTelegramSource(password="pw")
+    assert run(tmp_path, "tg-login", source=src) == 0 and src.authorized

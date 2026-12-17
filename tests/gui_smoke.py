@@ -153,7 +153,7 @@ def main() -> int:
 
         def shots_run(win, sel, st, wiz) -> None:
             steps = []
-            for pg in ("api", "phone", "code", "password", "account"):
+            for pg in ("api", "qr", "phone", "code", "password", "account"):
                 steps.append(lambda pg=pg: (wiz.stack.set_visible_child_name(pg), None)[1])
                 steps.append(lambda pg=pg: shot(wiz, f"wizard-{pg}"))
             steps.append(lambda: shot(sel, "chat-selector"))

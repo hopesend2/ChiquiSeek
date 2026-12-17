@@ -1,4 +1,4 @@
-"""Asistente de primer arranque: api_id/hash → teléfono → código → 2FA → cuenta tgshare (PLAN.md 6.2)."""
+"""Asistente de primer arranque: api_id/hash → QR (o teléfono → código) → 2FA → cuenta tgshare (PLAN.md 6.2)."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -7,12 +7,14 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
+from ..qr import qr_png  # noqa: E402
+from ..telegram.source import NeedPassword  # noqa: E402
 from .context import GuiContext, error_text  # noqa: E402
 from .widgets import error_label, show_error  # noqa: E402
 
-STEPS = ("api", "phone", "code", "password", "account")
+STEPS = ("api", "qr", "phone", "code", "password", "account")
 
 
 class Wizard(Adw.Window):
@@ -23,10 +25,12 @@ class Wizard(Adw.Window):
                          title="Bienvenido a tgshare")
         self.ctx, self.on_done = ctx, on_done
         self.phone = ""
+        self._qr_fut = None
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT)
         self.errors: dict[str, Gtk.Label] = {}
         self.buttons: dict[str, Gtk.Button] = {}
         self._build_api()
+        self._build_qr()
         self._build_phone()
         self._build_code()
         self._build_password()
@@ -35,6 +39,7 @@ class Wizard(Adw.Window):
         view.add_top_bar(Adw.HeaderBar())
         view.set_content(self.stack)
         self.set_content(view)
+        self.connect("close-request", lambda _w: self._stop_qr() or False)
         self.go(start)
 
     # ───── piezas comunes ─────
@@ -65,7 +70,11 @@ class Wizard(Adw.Window):
         return box
 
     def go(self, step: str) -> None:
+        if step != "qr":
+            self._stop_qr()
         self.stack.set_visible_child_name(step)
+        if step == "qr":
+            self._start_qr()
 
     def _busy(self, step: str, busy: bool) -> None:
         self.buttons[step].set_sensitive(not busy)
@@ -109,13 +118,57 @@ class Wizard(Adw.Window):
             app.set_api(api_id, api_hash)
             return await app.connect_telegram()
 
-        self._call("api", run(), lambda st: self.go("phone" if st == "need_login" else "account"))
+        self._call("api", run(), lambda st: self.go("qr" if st == "need_login" else "account"))
 
-    # ───── 2. teléfono ─────
+    # ───── 2. código QR (como en Telegram Desktop) ─────
+    def _build_qr(self) -> None:
+        box = self._page("qr", "Inicia sesión en Telegram",
+                         "En el móvil abre Telegram → Ajustes → Dispositivos → Vincular dispositivo de escritorio "
+                         "y escanea este código. Se renueva solo.",
+                         [], "Generar un código nuevo", self._start_qr)
+        self.qr_pic = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, halign=Gtk.Align.CENTER,
+                                  width_request=260, height_request=260)
+        text = box.get_first_child().get_next_sibling().get_next_sibling()
+        box.insert_child_after(self.qr_pic, text)
+        phone = Gtk.Button(label="Prefiero usar mi teléfono", css_classes=["flat"], halign=Gtk.Align.CENTER)
+        phone.connect("clicked", lambda _b: self.go("phone"))
+        box.append(phone)
+
+    def _show_qr(self, url: str) -> None:
+        self.qr_pic.set_paintable(Gdk.Texture.new_from_bytes(GLib.Bytes.new(qr_png(url))))
+
+    def _start_qr(self) -> None:
+        self._stop_qr()
+        show_error(self.errors["qr"], None)
+        app, post = self.ctx.app, self.ctx.bridge.post
+
+        async def run() -> str:
+            try:
+                async for url in app.qr_login():
+                    post(lambda u=url: self._show_qr(u))
+            except NeedPassword:
+                return "need_password"
+            return "connected"
+
+        def fail(exc: BaseException) -> None:
+            show_error(self.errors["qr"], error_text(exc))
+
+        self._qr_fut = self.ctx.bridge.submit(
+            run(), lambda st: self.go("password" if st == "need_password" else "account"), fail)
+
+    def _stop_qr(self) -> None:
+        if self._qr_fut is not None:
+            self._qr_fut.cancel()
+            self._qr_fut = None
+
+    # ───── 2b. teléfono (alternativa) ─────
     def _build_phone(self) -> None:
         self.phone_row = Adw.EntryRow(title="Teléfono con prefijo (+34…)")
         self._page("phone", "Inicia sesión en Telegram", "Telegram te enviará un código a tu aplicación.",
                    [self.phone_row], "Enviar código", self._phone_next)
+        back = Gtk.Button(label="Volver al código QR", css_classes=["flat"], halign=Gtk.Align.CENTER)
+        back.connect("clicked", lambda _b: self.go("qr"))
+        self.stack.get_child_by_name("phone").append(back)
 
     def _phone_next(self) -> None:
         self.phone = self.phone_row.get_text().strip()

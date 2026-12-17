@@ -59,7 +59,7 @@ ejecutar `tgshare.exe`). No hace falta instalar Python ni GTK. Para generar esto
 
 ### Primer arranque
 
-El asistente pide, por orden: tu `api_id`/`api_hash` → teléfono → código de Telegram → contraseña de dos pasos
+El asistente pide, por orden: tu `api_id`/`api_hash` → **código QR** (escanéalo en Telegram: Ajustes → Dispositivos → Vincular dispositivo; también hay opción de teléfono + código) → contraseña de dos pasos
 (si la tienes) → nombre de usuario y contraseña de tgshare (el hub de la red va por defecto). Después, en la pestaña
 **Compartidos**, «Elegir chats…» y «Guardar e indexar».
 

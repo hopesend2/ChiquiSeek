@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -202,6 +204,14 @@ class App:
             return "need_password"
         await self._tg_ready()
         return "connected"
+
+    async def qr_login(self) -> AsyncIterator[str]:
+        """Login por QR: emite las URLs a mostrar (se renuevan solas) y termina con la sesión iniciada.
+        Lanza NeedPassword si hay 2FA (seguir con `sign_in_password`)."""
+        async with aclosing(self.source.qr_login()) as urls:
+            async for url in urls:
+                yield url
+        await self._tg_ready()
 
     async def sign_in_password(self, password: str) -> None:
         await self.source.sign_in_password(password)  # BadPassword si no es

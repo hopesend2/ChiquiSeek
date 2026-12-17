@@ -140,6 +140,22 @@ class TelethonSource:
             raise BadCode from e
         await self._warm_cache()
 
+    async def qr_login(self) -> AsyncIterator[str]:
+        try:
+            qr = await self.client.qr_login()
+            while True:
+                yield qr.url
+                try:
+                    await qr.wait()  # hasta que lo escaneen o caduque el token
+                    break
+                except TimeoutError:
+                    await qr.recreate()
+        except errors.SessionPasswordNeededError as e:
+            raise NeedPassword from e
+        except (OSError, ConnectionError) as e:
+            raise TelegramUnavailable(str(e)) from e
+        await self._warm_cache()
+
     async def sign_in_password(self, password: str) -> None:
         try:
             await self.client.sign_in(password=password)

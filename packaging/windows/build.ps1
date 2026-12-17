@@ -22,7 +22,7 @@ if (-not (Test-Path "$venv\bin\python.exe")) {
 }
 $py = "$venv\bin\python.exe"
 Write-Host "== Dependencias de Python"
-& $py -m pip install --quiet telethon async-upnp-client pyaes rsa pystray pyinstaller
+& $py -m pip install --quiet telethon async-upnp-client pyaes rsa pystray pyinstaller segno
 & $py -m pip install --quiet --no-deps "aioslsk>=1.7.3,<1.8"
 & $py -m pip install --quiet --no-deps $root
 

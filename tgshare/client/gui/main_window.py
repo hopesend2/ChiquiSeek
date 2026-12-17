@@ -147,4 +147,4 @@ class MainWindow(Adw.ApplicationWindow):
 
     def first_step(self) -> str | None:
         """Primer paso del asistente que falta, o None si solo hay que entrar en la red."""
-        return {"no_api": "api", "need_login": "phone"}.get(self.ctx.app.tg_state)
+        return {"no_api": "api", "need_login": "qr"}.get(self.ctx.app.tg_state)

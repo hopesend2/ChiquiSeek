@@ -47,7 +47,23 @@ class CliError(Exception):
 
 # ───────────────────────── comandos ─────────────────────────
 
-async def cmd_tg_login(paths: Paths, cfg: Config, factory: SourceFactory) -> None:
+def print_qr(url: str) -> None:
+    """Dibuja el QR en el terminal (y deja la URL por si el terminal no lo muestra bien)."""
+    import segno
+
+    print()
+    segno.make(url, error="m").terminal(compact=True, border=2)
+    print(f"{url}\n")
+
+
+async def _qr_login(src) -> None:
+    print("Abre Telegram en el móvil → Ajustes → Dispositivos → Vincular dispositivo de escritorio, "
+          "y escanea este código (se renueva solo cada ~30 s):")
+    async for url in src.qr_login():
+        print_qr(url)
+
+
+async def cmd_tg_login(paths: Paths, cfg: Config, factory: SourceFactory, use_phone: bool = False) -> None:
     if not cfg.api_id or not cfg.api_hash:
         print("Necesitas un api_id y un api_hash: https://my.telegram.org → «API development tools».")
         try:
@@ -66,11 +82,14 @@ async def cmd_tg_login(paths: Paths, cfg: Config, factory: SourceFactory) -> Non
         if await src.is_authorized():
             print("Ya has iniciado sesión en Telegram.")
             return
-        phone = ask("Teléfono (con prefijo, p. ej. +34600111222): ")
-        await src.send_code(phone)
         try:
             try:
-                await src.sign_in(phone, ask("Código recibido en Telegram: "))
+                if use_phone:
+                    phone = ask("Teléfono (con prefijo, p. ej. +34600111222): ")
+                    await src.send_code(phone)
+                    await src.sign_in(phone, ask("Código recibido en Telegram: "))
+                else:
+                    await _qr_login(src)
             except NeedPassword:
                 await src.sign_in_password(ask("Contraseña 2FA: ", secret=True))
         except BadCode as e:
@@ -303,7 +322,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="tgshare", description="Comparte archivos de tus chats de Telegram.")
     p.add_argument("--data-dir", type=Path, help="directorio de datos (permite varias instancias)")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("tg-login", help="iniciar sesión en Telegram")
+    p_login = sub.add_parser("tg-login", help="iniciar sesión en Telegram (por defecto con un código QR)")
+    p_login.add_argument("--phone", action="store_true", help="usar teléfono y código en lugar del QR")
     sub.add_parser("chats", help="listar tus grupos y canales")
     s = sub.add_parser("share", help="compartir un chat")
     s.add_argument("chat_id", type=int)
@@ -342,7 +362,7 @@ def main(
     try:
         match args.cmd:
             case "tg-login":
-                asyncio.run(cmd_tg_login(paths, cfg, factory))
+                asyncio.run(cmd_tg_login(paths, cfg, factory, args.phone))
             case "chats":
                 if not cfg.api_id or not cfg.api_hash:
                     raise CliError("Falta api_id/api_hash: ejecuta `tgshare tg-login`.")

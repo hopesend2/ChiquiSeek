@@ -72,11 +72,16 @@ DeletedCallback = Callable[[int | None, list[int]], Awaitable[None]]  # (chat_id
 
 
 class TelegramSource(Protocol):
+    # `qr_login()` es un generador asíncrono: emite la URL `tg://login?token=…` que hay que mostrar como QR
+    # (otra nueva cada vez que caduca, ~30 s) y termina cuando el usuario la escanea con Telegram
+    # («Ajustes → Dispositivos → Vincular dispositivo»). Lanza NeedPassword si la cuenta tiene 2FA (después se
+    # llama a sign_in_password) y TelegramUnavailable si se cae la conexión. Cancelarlo lo cancela.
     async def connect(self) -> None: ...
     async def is_authorized(self) -> bool: ...
     async def send_code(self, phone: str) -> None: ...
     async def sign_in(self, phone: str, code: str) -> None: ...  # lanza NeedPassword
     async def sign_in_password(self, password: str) -> None: ...
+    def qr_login(self) -> AsyncIterator[str]: ...  # inicio de sesión por QR; ver abajo
     async def list_chats(self) -> list[TgChat]: ...
     def iter_files(self, chat_id: int, kind: str, min_id: int) -> AsyncIterator[TgFile]: ...  # ascendente
     def open_stream(self, chat_id: int, msg_id: int, offset: int) -> AsyncIterator[bytes]: ...  # FileGone

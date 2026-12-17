@@ -56,6 +56,8 @@ class FakeTelegramSource:
         self.connected = False
         self.available = True  # False => connect() lanza TelegramUnavailable
         self.gone: set[tuple[int, int]] = set()
+        self.qr_refreshes = 1   # cuántos QR se muestran antes de que el usuario escanee
+        self.qr_delay = 0.0
         self._code_sent = False
         self._code_ok = False
         self._new_cbs: list[NewFileCallback] = []
@@ -83,6 +85,18 @@ class FakeTelegramSource:
         self._need_connection()
         if not self._code_sent or phone != self.phone or code != self.code:
             raise BadCode
+        if self.password is not None:
+            self._code_ok = True
+            raise NeedPassword
+        self.authorized = True
+
+    async def qr_login(self) -> AsyncIterator[str]:
+        """Emite `qr_refreshes` URLs (cada una «caduca» tras `qr_delay` s) y luego «escanea» el QR."""
+        self._need_connection()
+        for i in range(self.qr_refreshes):
+            yield f"tg://login?token=fake{i}"
+            await asyncio.sleep(self.qr_delay)
+        self._need_connection()
         if self.password is not None:
             self._code_ok = True
             raise NeedPassword

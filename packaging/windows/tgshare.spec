@@ -10,7 +10,7 @@ hidden = collect_submodules("tgshare") + collect_submodules("telethon") + collec
     "gi.repository.Gtk", "gi.repository.Adw", "gi.repository.Gio", "gi.repository.GLib",
     "gi.repository.GObject", "gi.repository.Gdk", "gi.repository.Pango",
     "pystray._win32", "PIL.Image", "PIL.ImageDraw", "aiosqlite", "websockets.asyncio.client",
-    "async_upnp_client", "pyaes", "rsa", "pydantic", "pydantic_settings", "mutagen", "aiofiles",
+    "async_upnp_client", "pyaes", "rsa", "segno", "pydantic", "pydantic_settings", "mutagen", "aiofiles",
 ]
 
 # Runtime de GTK (MSYS2 UCRT64). Los hooks de PyInstaller no incluyen Gtk-4.0 de forma fiable, así que se
