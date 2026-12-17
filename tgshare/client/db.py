@@ -351,6 +351,15 @@ class Database:
         )
         return list(await cur.fetchall())
 
+    async def get_file(self, file_id: int) -> aiosqlite.Row | None:
+        """Un archivo por su id local, sin filtrar por visibilidad (herramientas del propietario)."""
+        cur = await self.conn.execute(
+            "SELECT f.*, c.alias AS chat_alias, c.title AS chat_title FROM files f "
+            "JOIN chats c ON c.chat_id = f.chat_id WHERE f.id=?",
+            (file_id,),
+        )
+        return await cur.fetchone()
+
     async def get_shared_file(self, file_id: int) -> aiosqlite.Row | None:
         """Un archivo por su id local, solo si es visible (lo que puede pedir un peer)."""
         cur = await self.conn.execute(

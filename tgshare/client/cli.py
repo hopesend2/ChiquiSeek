@@ -6,6 +6,7 @@ import asyncio
 import getpass
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import aclosing
 from pathlib import Path
 
 from .config import Config, Paths, load_config, save_config
@@ -18,10 +19,13 @@ from .shares.tree import ShareTree, TreeNode, row_path
 from .telegram.source import (
     BadCode,
     BadPassword,
+    FileGone,
     NeedPassword,
     TelegramSource,
     TelegramUnavailable,
 )
+from .transfers.cache import FileCache, sha256_file
+from .transfers.streamer import Streamer
 
 SourceFactory = Callable[[Paths, Config], TelegramSource]
 
@@ -242,6 +246,57 @@ async def cmd_export(paths: Paths, dest: Path, fmt: str | None) -> None:
         await db.close()
 
 
+async def cmd_fetch(paths: Paths, cfg: Config, factory: SourceFactory, file_id: int, dest: Path) -> None:
+    """Baja un archivo del índice con reanudación (`dest.part`); prueba del streamer sin la red tgshare."""
+    from ..common.names import safe_filename
+
+    db = await Database.open(paths.db)
+    try:
+        row = await db.get_file(file_id)
+        if row is None or row["deleted"]:
+            raise CliError(f"No existe el archivo {file_id} en el índice.")
+        if dest.is_dir():  # noqa: ASYNC240 - comando de CLI, un stat no importa
+            dest = dest / safe_filename(row["name"])
+        if dest.exists():
+            raise CliError(f"{dest} ya existe.")
+        part = dest.with_name(dest.name + ".part")
+        size = row["size"]
+        offset = part.stat().st_size if part.exists() else 0
+        if offset > size:  # resto corrupto
+            part.unlink()
+            offset = 0
+        src = factory(paths, cfg)
+        await src.connect()
+        try:
+            if not await src.is_authorized():
+                raise CliError("No has iniciado sesión: ejecuta `tgshare tg-login`.")
+            cache = FileCache(paths.cache, cfg.cache_max_gb * 1024**3)
+            cache.cleanup()
+            streamer = Streamer(src, cache, db)
+            if offset:
+                print(f"Reanudando desde {format_size(offset)} de {format_size(size)}.")
+            try:
+                with open(part, "ab") as f:  # noqa: ASYNC230
+                    async with aclosing(streamer.read(row, offset)) as chunks:
+                        async for chunk in chunks:
+                            await asyncio.to_thread(f.write, chunk)
+                            offset += len(chunk)
+                            print(f"\r  {offset * 100 // max(size, 1)}%", end="", file=sys.stderr, flush=True)
+            except FileGone as e:
+                raise CliError("El mensaje original ya no existe en Telegram.") from e
+            print(file=sys.stderr)
+        finally:
+            await src.disconnect()
+        if part.stat().st_size != size:
+            got = part.stat().st_size
+            raise CliError(f"Descarga incompleta ({got} de {size} bytes); vuelve a ejecutar para reanudar.")
+        part.replace(dest)
+        digest = await asyncio.to_thread(sha256_file, dest)
+        print(f"OK: {dest} ({format_size(size)}) sha256={digest}")
+    finally:
+        await db.close()
+
+
 # ───────────────────────── entrada ─────────────────────────
 
 def build_parser() -> argparse.ArgumentParser:
@@ -264,6 +319,9 @@ def build_parser() -> argparse.ArgumentParser:
     e = sub.add_parser("export", help="exportar la lista de compartidos")
     e.add_argument("dest", type=Path)
     e.add_argument("--format", choices=["csv", "json"], help="por defecto, según la extensión")
+    fe = sub.add_parser("fetch", help="bajar un archivo del índice (reanuda si se corta)")
+    fe.add_argument("file_id", type=int, help="id local (columna id de `tgshare find`)")
+    fe.add_argument("dest", type=Path, help="archivo o carpeta de destino")
     return p
 
 
@@ -301,11 +359,18 @@ def main(
                 asyncio.run(cmd_tree(paths))
             case "find":
                 asyncio.run(cmd_find(paths, args.text))
+            case "fetch":
+                if not cfg.api_id or not cfg.api_hash:
+                    raise CliError("Falta api_id/api_hash: ejecuta `tgshare tg-login`.")
+                asyncio.run(cmd_fetch(paths, cfg, factory, args.file_id, args.dest))
             case "export":
                 asyncio.run(cmd_export(paths, args.dest, args.format))
     except CliError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("\nInterrumpido; vuelve a ejecutar el comando para reanudar.", file=sys.stderr)
+        return 130
     except TelegramUnavailable as e:
         print(f"Sin conexión con Telegram: {e}", file=sys.stderr)
         return 2

@@ -147,3 +147,61 @@ def test_index_errors(tmp_path, capsys):
 def test_tree_empty(tmp_path, capsys):
     assert run(tmp_path, "tree") == 0
     assert "No hay archivos" in capsys.readouterr().out
+
+
+# ───────────── Fase 3: fetch ─────────────
+
+def fetch_env(tmp_path, size=700_000):
+    from tgshare.client.telegram.fake_source import make_file
+
+    with_api(tmp_path)
+    src = FakeTelegramSource(CHATS, [make_file(-1001, 3, "audio", name="gran:archivo.mp3", size=size)],
+                             authorized=True)
+    run(tmp_path, "chats", source=src)
+    run(tmp_path, "share", "-1001")
+    run(tmp_path, "index", source=src)
+    return src
+
+
+def test_fetch_full_and_cached(tmp_path, capsys):
+    import hashlib
+
+    from tgshare.client.telegram.fake_source import fake_content
+
+    src = fetch_env(tmp_path)
+    dest = tmp_path / "out"
+    dest.mkdir()
+    capsys.readouterr()
+    assert run(tmp_path, "fetch", "1", str(dest), source=src) == 0
+    got = dest / "granarchivo.mp3"  # nombre saneado
+    assert got.read_bytes() == fake_content(3, 700_000)
+    assert hashlib.sha256(got.read_bytes()).hexdigest() in capsys.readouterr().out
+    assert not (dest / "granarchivo.mp3.part").exists()
+
+    calls = len(src.stream_calls)
+    assert run(tmp_path, "fetch", "1", str(dest / "otra.mp3"), source=src) == 0
+    assert len(src.stream_calls) == calls  # segunda vez: desde la caché
+    assert run(tmp_path, "fetch", "1", str(dest / "otra.mp3"), source=src) == 1  # ya existe
+
+
+def test_fetch_resumes_from_part(tmp_path, capsys):
+    from tgshare.client.telegram.fake_source import fake_content
+
+    src = fetch_env(tmp_path)
+    full = fake_content(3, 700_000)
+    dest = tmp_path / "x.mp3"
+    (tmp_path / "x.mp3.part").write_bytes(full[:123_456])  # descarga cortada
+    src.stream_calls.clear()
+    assert run(tmp_path, "fetch", "1", str(dest), source=src) == 0
+    assert src.stream_calls == [(-1001, 3, 123_456)]  # pidió desde donde se quedó
+    assert dest.read_bytes() == full
+    assert "Reanudando" in capsys.readouterr().out
+
+
+def test_fetch_errors(tmp_path, capsys):
+    src = fetch_env(tmp_path)
+    assert run(tmp_path, "fetch", "99", str(tmp_path / "a"), source=src) == 1
+    src.mark_gone(-1001, 3)
+    assert run(tmp_path, "fetch", "1", str(tmp_path / "a"), source=src) == 1
+    assert "ya no existe" in capsys.readouterr().err
+    assert run(tmp_path, "fetch", "1", str(tmp_path / "a"), source=src) == 1  # ahora figura como borrado
