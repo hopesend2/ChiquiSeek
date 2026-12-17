@@ -51,7 +51,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         page.add(g)
         self.add(page)
 
-        page = Adw.PreferencesPage(title="Transferencias", icon_name="network-transmit-receive-symbolic")
+        page = Adw.PreferencesPage(name="transferencias", title="Transferencias", icon_name="network-transmit-receive-symbolic")
         g = Adw.PreferencesGroup(title="Límites")
         self.up_slots = _spin("Subidas simultáneas", cfg.max_uploads, 1, 20)
         self.down_slots = _spin("Descargas simultáneas", cfg.max_downloads, 1, 20)
@@ -68,7 +68,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         page.add(g)
         self.add(page)
 
-        page = Adw.PreferencesPage(title="Usuarios", icon_name="system-users-symbolic")
+        page = Adw.PreferencesPage(name="usuarios", title="Usuarios", icon_name="system-users-symbolic")
         self.ignored_group = Adw.PreferencesGroup(title="Usuarios ignorados",
                                                   description="No verás sus resultados ni descargarás de ellos.")
         page.add(self.ignored_group)

@@ -36,12 +36,32 @@ from tgshare.client.telegram.source import TgChat  # noqa: E402
 CHAT = TgChat(-1001, "Música", "channel", False, 3)
 HUB = "ws://127.0.0.1:8799"
 SHOW = "--show" in sys.argv
+SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
 results: list[tuple[str, bool, str]] = []
 
 
 def check(name: str, ok: bool, info: str = "") -> None:
     results.append((name, ok, info))
     print(("OK   " if ok else "FALLO"), name, info, flush=True)
+
+
+def shot(widget, name: str) -> None:
+    """Captura `widget` a PNG con el renderizador de GTK (no depende de la pantalla)."""
+    import gi
+    gi.require_version("Graphene", "1.0")
+    from gi.repository import Gdk, Graphene, Gtk
+    w, h = widget.get_width(), widget.get_height()
+    if not w or not h:
+        print("sin tamaño:", name)
+        return
+    snap = Gtk.Snapshot()
+    Gdk.Paintable.snapshot(Gtk.WidgetPaintable.new(widget), snap, w, h)
+    node = snap.to_node()
+    native = widget.get_native()
+    tex = native.get_renderer().render_texture(node, Graphene.Rect().init(0, 0, w, h))
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    tex.save_to_png(str(SHOTS / f"{name}.png"))
+    print("captura", name, w, h, flush=True)
 
 
 def post(fn) -> None:
@@ -123,8 +143,31 @@ def main() -> int:
             sel.present()
             st = SettingsDialog(win, ctx)
             st.present()
-            Wizard(win, ctx, "account", lambda: None).present()
+            wiz = Wizard(win, ctx, "account", lambda: None)
+            wiz.present()
             win.shared.refresh()
+            if SHOTS:
+                shots_run(win, sel, st, wiz)
+
+        def shots_run(win, sel, st, wiz) -> None:
+            steps = []
+            for pg in ("api", "phone", "code", "password", "account"):
+                steps.append(lambda pg=pg: (wiz.stack.set_visible_child_name(pg), None)[1])
+                steps.append(lambda pg=pg: shot(wiz, f"wizard-{pg}"))
+            steps.append(lambda: shot(sel, "chat-selector"))
+            steps.append(lambda: shot(st, "ajustes-general"))
+            for pn in ("Transferencias", "Usuarios"):
+                steps.append(lambda pn=pn: _pref_page(st, pn))
+                steps.append(lambda pn=pn: shot(st, "ajustes-" + pn.lower()))
+            steps.append(lambda: (sel.close(), st.close(), wiz.close(), None)[3])
+            for name in ("search", "shared", "browse", "transfers", "wishes", "chat"):
+                steps.append(lambda n=name: win.stack.set_visible_child_name(n))
+                steps.append(lambda n=name: shot(win, "main-" + n))
+            for i, fn in enumerate(steps):
+                GLib.timeout_add(2500 + 600 * i, lambda f=fn: (f(), GLib.SOURCE_REMOVE)[1])
+
+        def _pref_page(st, title) -> None:
+            st.set_visible_page_name(title.lower())
 
         def after_chat() -> None:
             win.wishes._run_now()
@@ -140,7 +183,7 @@ def main() -> int:
                 a.quit()
 
         for delay, fn in ((2500, after_search), (6000, after_download), (7500, after_browse), (9500, after_chat),
-                          (14500, finish)):
+                          (14500 if not SHOTS else 40000, finish)):
             GLib.timeout_add(delay, lambda f=fn: (f(), GLib.SOURCE_REMOVE)[1])
 
     app.connect("activate", activate)
