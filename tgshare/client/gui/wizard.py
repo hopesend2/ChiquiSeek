@@ -212,10 +212,10 @@ class Wizard(Adw.Window):
         self.register_row = Adw.SwitchRow(title="Crear cuenta nueva", subtitle="Primera vez en esta red")
         self.register_row.set_active(not cfg.username)
         self.hub_switch = Adw.SwitchRow(title="Red ChiquiSeek (hub)", subtitle="La red privada de esta aplicación")
-        self.hub_switch.set_active(bool(cfg.hub_url) or not cfg.slsk_enabled)
+        self.hub_switch.set_active(bool(cfg.hub_url))  # sin hub configurado, solo Soulseek por defecto
         self.slsk_switch = Adw.SwitchRow(title="Red Soulseek", subtitle="La red pública de Soulseek, sin servidor "
                                          "propio")
-        self.slsk_switch.set_active(cfg.slsk_enabled)
+        self.slsk_switch.set_active(cfg.slsk_enabled or not cfg.hub_url)
         self.slsk_user_row = Adw.EntryRow(title="Usuario de Soulseek")
         self.slsk_user_row.set_text(cfg.slsk_username)
         self.slsk_pw_row = Adw.PasswordEntryRow(title="Contraseña de Soulseek (se crea la cuenta si el nombre está libre)")
