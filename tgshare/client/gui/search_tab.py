@@ -41,7 +41,7 @@ class SearchView(Gtk.Box):
                                        ("Tamaño", 90, 1.0), ("Duración", 80, 1.0), ("Huecos", 70, 1.0),
                                        ("Cola", 60, 1.0)]):
             self.table.text_col(h, i, width=w, expand=(h == "Archivo"), xalign=x)
-        self.table.on_activate(lambda r: tab.download([r]))
+        self.table.on_activate(lambda r: tab.download([r], self.model))
         self.table.set_menu(self._menu)
         self.append(self.table.widget)
 
@@ -67,16 +67,18 @@ class SearchView(Gtk.Box):
         if not rows:
             return []
         user = rows[0].user
-        return [("Descargar", lambda: self.tab.download(rows)),
+        return [("Descargar", lambda: self.tab.download(rows, self.model)),
                 (f"Explorar a {user}", lambda: self.tab.browse_user(user)),
+                (f"Mensaje privado a {user}", lambda: self.tab.open_pm(user)),
                 (f"Ignorar a {user}", lambda: self.tab.ignore(user))]
 
 
 class SearchTab(Gtk.Box):
-    def __init__(self, window: Gtk.Window, ctx: GuiContext, browse_user: Callable[[str], None]):
+    def __init__(self, window: Gtk.Window, ctx: GuiContext, browse_user: Callable[[str], None],
+                 open_pm: Callable[[str], None]):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8, margin_bottom=8,
                          margin_start=8, margin_end=8)
-        self.window, self.ctx, self.browse_user = window, ctx, browse_user
+        self.window, self.ctx, self.browse_user, self.open_pm = window, ctx, browse_user, open_pm
         self.views: dict[str, SearchView] = {}
         self.entry = Gtk.SearchEntry(placeholder_text="Buscar archivos en la red tgshare…", hexpand=True)
         self.entry.connect("activate", lambda _e: self.search())
@@ -120,9 +122,10 @@ class SearchTab(Gtk.Box):
         if view is not None:
             view.add(r)
 
-    def download(self, rows: list[SearchRow]) -> None:
+    def download(self, rows: list[SearchRow], model: SearchModel) -> None:
+        """Si el mismo archivo (misma `key`) lo tienen varios usuarios, el resto quedan como fuentes de reserva."""
         for row in rows:
-            self.ctx.run(self.ctx.app.download(row.user, row.item),
+            self.ctx.run(self.ctx.app.download(row.user, row.item, model.alternatives(row)),
                          lambda _id, n=row.name: self.ctx.toast(f"En cola: {n}"))
 
     def ignore(self, user: str) -> None:

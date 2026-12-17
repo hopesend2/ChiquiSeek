@@ -145,8 +145,12 @@ class Wizard(Adw.Window):
     # ───── 5. cuenta tgshare ─────
     def _build_account(self) -> None:
         cfg = self.ctx.app.cfg
-        self.hub_row = Adw.EntryRow(title="Servidor (hub)")
+        self.hub_row = Adw.EntryRow(title="Dirección del hub (wss://…)")
         self.hub_row.set_text(cfg.hub_url)
+        # Como en SoulseekQt: con un hub por defecto el servidor queda oculto en «Avanzado».
+        self.advanced = Adw.ExpanderRow(title="Avanzado", subtitle="Elegir otra red (servidor hub)")
+        self.advanced.add_row(self.hub_row)
+        self.advanced.set_expanded(not cfg.hub_url)
         self.user_row = Adw.EntryRow(title="Nombre de usuario")
         self.user_row.set_text(cfg.username)
         self.user_pw = Adw.PasswordEntryRow(title="Contraseña (6–128 caracteres)")
@@ -154,7 +158,7 @@ class Wizard(Adw.Window):
         self.register_row.set_active(not cfg.username)
         self._page("account", "Tu cuenta tgshare",
                    "Es la identidad con la que te verán los demás. La contraseña no se guarda en el disco.",
-                   [self.hub_row, self.user_row, self.user_pw, self.register_row], "Entrar en la red",
+                   [self.user_row, self.user_pw, self.register_row, self.advanced], "Entrar en la red",
                    self._account_next)
 
     def _account_next(self) -> None:

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from .config import Config, Paths, save_config
 from .db import Database
-from .events import EventBus, PortStatus, SharesChanged, TelegramStatus
+from .events import EventBus, PortStatus, SearchResults, SharesChanged, TelegramStatus, WishHit
 from .net.connector import Connector
 from .net.hub_client import HubClient, LoginRejected
 from .net.peer_listener import PeerListener
@@ -22,6 +22,7 @@ from .net.upnp import UpnpMapper
 from .shares.export import export_items
 from .shares.indexer import Indexer
 from .shares.live_sync import LiveSync
+from .shares.local_indexer import LocalIndexer
 from .shares.tree import ShareTree
 from .telegram.source import NeedPassword, TelegramSource, TelegramUnavailable
 from .transfers.cache import FileCache
@@ -32,6 +33,7 @@ from .transfers.uploads import UploadManager
 log = logging.getLogger(__name__)
 
 GB = 1024**3
+TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 
 
 class InsecureHubUrl(ValueError):
@@ -39,6 +41,8 @@ class InsecureHubUrl(ValueError):
 
 
 def check_hub_url(url: str) -> None:
+    if not url.strip():
+        raise InsecureHubUrl("No hay ningún hub configurado: pega la dirección de la red (Ajustes → Red).")
     u = urlsplit(url)
     if u.scheme == "wss":
         return
@@ -51,7 +55,7 @@ def check_hub_url(url: str) -> None:
         ip = ipaddress.ip_address(u.hostname)
     except ValueError:
         raise InsecureHubUrl(msg) from None
-    if not (ip.is_loopback or ip.is_private):
+    if not (ip.is_loopback or ip.is_private or ip in TAILSCALE_NET):  # Tailscale ya cifra el tráfico
         raise InsecureHubUrl(msg)
 
 
@@ -64,6 +68,8 @@ class App:
         self._hub_backoff = hub_backoff
         self._tg_retry = tg_retry
         self._retry_task: asyncio.Task | None = None
+        self._wish_toks: dict[str, int] = {}  # tok de búsqueda -> id del deseo
+        self._wish_task: asyncio.Task | None = None
         self._upnp_factory = upnp_factory
         self.db: Database | None = None
         self.source: TelegramSource | None = None
@@ -75,6 +81,7 @@ class App:
         self.upnp: UpnpMapper | None = None
         self.indexer: Indexer | None = None
         self.live: LiveSync | None = None
+        self.local: LocalIndexer | None = None
         self.hub: HubClient | None = None
         self.connector: Connector | None = None
         self.downloads: DownloadManager | None = None
@@ -87,6 +94,8 @@ class App:
         self.paths.ensure()
         self.db = await Database.open(self.paths.db)
         self.tree = ShareTree(self.db, self.bus)
+        self.bus.subscribe(SearchResults, self._on_wish_results)
+        self.local = LocalIndexer(self.db, self.bus)
         self.cache = FileCache(self.paths.cache, self.cfg.cache_max_gb * GB)
         self.cache.cleanup()
         self.uploads = UploadManager(
@@ -226,8 +235,20 @@ class App:
             await self.set_chat_shared(chat_id, shared, alias, types)
         self.reindex()
 
+    async def add_local_folder(self, path: str | Path, alias: str | None = None) -> int:
+        """Comparte una carpeta del disco (como en Soulseek). Devuelve su id de «chat»."""
+        chat_id = await self.local.add_folder(path, alias)
+        await self.set_chat_shared(chat_id, True, alias=alias)
+        self.reindex()
+        return chat_id
+
+    async def remove_local_folder(self, chat_id: int) -> None:
+        await self.db.remove_folder(chat_id)
+        self.bus.emit(SharesChanged(chat_id))
+
     def reindex(self) -> None:
-        """Indexa (de forma incremental) todos los chats compartidos, en segundo plano."""
+        """Indexa (de forma incremental) los chats de Telegram y las carpetas locales compartidas."""
+        self._spawn(self.local.index_all())
         if self.indexer is None or self.tg_state != "connected":
             return
 
@@ -269,6 +290,69 @@ class App:
         await self.downloads.start()
         self.cfg.username = hub.user or username
         save_config(self.paths, self.cfg)
+        self.start_wishes()
+
+    # ───────────── lista de deseos ─────────────
+    async def add_wish(self, query: str) -> int:
+        return await self.db.add_wish(query)
+
+    async def remove_wish(self, wish_id: int) -> None:
+        await self.db.remove_wish(wish_id)
+
+    async def list_wishes(self) -> list[Any]:
+        return await self.db.list_wishes()
+
+    async def set_wish_enabled(self, wish_id: int, enabled: bool) -> None:
+        await self.db.set_wish_enabled(wish_id, enabled)
+
+    async def run_wishes(self, gap: float = 2.5) -> int:
+        """Lanza ahora las búsquedas de los deseos activos (el hub limita a 1 búsqueda cada 2 s)."""
+        if self.hub is None or not self.hub.connected.is_set():
+            return 0
+        n = 0
+        for w in await self.db.list_wishes(enabled_only=True):
+            try:
+                tok = await self.hub.search(w["query"])
+            except ConnectionError:
+                break
+            self._wish_toks[tok] = w["id"]
+            await self.db.touch_wish(w["id"])
+            n += 1
+            await asyncio.sleep(gap)
+        return n
+
+    def start_wishes(self, first_delay: float = 30.0) -> None:
+        """Bucle periódico (cada `wish_interval_min` minutos, mínimo 5)."""
+        if self._wish_task is not None and not self._wish_task.done():
+            return
+
+        async def loop() -> None:
+            await asyncio.sleep(first_delay)
+            while True:
+                try:
+                    await self.run_wishes()
+                except Exception:
+                    log.exception("al ejecutar la lista de deseos")
+                await asyncio.sleep(max(5, self.cfg.wish_interval_min) * 60)
+
+        self._wish_task = asyncio.ensure_future(loop())
+        self._tasks.add(self._wish_task)
+        self._wish_task.add_done_callback(self._tasks.discard)
+
+    def _on_wish_results(self, r: SearchResults) -> None:
+        wish_id = self._wish_toks.get(r.tok)
+        if wish_id is None:
+            return
+
+        async def handle() -> None:
+            new = set(await self.db.wish_mark_seen(wish_id, [i["key"] for i in r.items]))
+            items = [i for i in r.items if i["key"] in new]
+            if items:
+                row = next((w for w in await self.db.list_wishes() if w["id"] == wish_id), None)
+                if row is not None:
+                    self.bus.emit(WishHit(wish_id, row["query"], r.user, items))
+
+        self._spawn(handle())
 
     async def disconnect_hub(self) -> None:
         if self.downloads:
@@ -292,10 +376,28 @@ class App:
     async def browse(self, user: str) -> str:
         return await self._need_hub().browse(user)
 
-    async def download(self, user: str, item: dict) -> int:
+    async def send_pm(self, user: str, text: str) -> None:
+        await self._need_hub().send_pm(user, text)
+
+    async def join_room(self, room: str) -> None:
+        await self._need_hub().join(room)
+
+    async def leave_room(self, room: str) -> None:
+        await self._need_hub().leave(room)
+
+    async def say(self, room: str, text: str) -> None:
+        await self._need_hub().say(room, text)
+
+    async def list_rooms(self) -> None:
+        await self._need_hub().list_rooms()
+
+    async def download(self, user: str, item: dict, alts: list[tuple[str, dict]] | None = None) -> int:
+        """`alts` = (usuario, item) de otros resultados con la misma `key`: fuentes alternativas."""
         if self.downloads is None:
             raise ConnectionError("sin conexión con el hub")
-        return await self.downloads.enqueue(user, item)
+        same = [(u, it["id"]) for u, it in alts or []
+                if it.get("key") and it.get("key") == item.get("key") and it.get("size") == item.get("size")]
+        return await self.downloads.enqueue(user, item, same)
 
     async def download_many(self, user: str, items: list[dict]) -> list[int]:
         return [await self.download(user, it) for it in items]

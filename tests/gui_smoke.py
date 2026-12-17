@@ -63,17 +63,22 @@ def main() -> int:
     bridge.run_sync(alicia.start())
     bridge.run_sync(bruno.start())
 
+    folder = root / "carpeta_local" / "Rock"
+    folder.mkdir(parents=True)
+    (folder / "tema local.mp3").write_bytes(b"l" * 20_000)
+
     async def setup_alicia() -> None:
         await alicia.connect_hub("alicia", "secreto1", register=True)
         await alicia.list_chats()
         await alicia.apply_selection({CHAT.chat_id: (True, "Mi música", None)})
+        await alicia.add_local_folder(root / "carpeta_local", alias="Disco duro")
         for _ in range(100):
-            if (await alicia.status())["files"] == 3:
+            if (await alicia.status())["files"] == 4:
                 return
             await asyncio.sleep(0.05)
 
     bridge.run_sync(setup_alicia(), 30)
-    check("alicia comparte 3 archivos", bridge.run_sync(alicia.status())["files"] == 3)
+    check("alicia comparte 3 de Telegram + 1 de carpeta local", bridge.run_sync(alicia.status())["files"] == 4)
     bridge.run_sync(bruno.connect_hub("bruno", "secreto1", register=True))
 
     app = Adw.Application(application_id="io.github.tgshare.smoke")
@@ -89,9 +94,9 @@ def main() -> int:
         def after_search() -> None:
             views = list(win.search.views.values())
             n = views[0].table.store.get_n_items() if views else -1
-            check("la búsqueda muestra 2 resultados", n == 2, f"filas={n}")
+            check("la búsqueda muestra 3 resultados (2 Telegram + 1 carpeta local)", n == 3, f"filas={n}")
             if n > 0:
-                win.search.download(views[0].table.store.get_item(0).data and [views[0].table.store.get_item(0).data])
+                win.search.download([views[0].table.store.get_item(0).data], views[0].model)
             win.stack.set_visible_child_name("transfers")
 
         def after_download() -> None:
@@ -107,7 +112,12 @@ def main() -> int:
 
         def after_browse() -> None:
             n = win.browse.table.store.get_n_items()
-            check("explorar muestra el árbol de alicia", n == 1, f"raíz={n}")
+            check("explorar muestra el árbol de alicia", n == 2, f"raíz={n}")  # Mi música + Disco duro
+            win.chat.join_room("Café")
+            win.wishes.entry.set_text("tema")
+            win.wishes._add()
+            bridge.submit(alicia.send_pm("bruno", "hola desde alicia"))
+            bridge.submit(alicia.join_room("Café"))
             # 3. diálogos
             sel = ChatSelector(win, ctx)
             sel.present()
@@ -116,12 +126,21 @@ def main() -> int:
             Wizard(win, ctx, "account", lambda: None).present()
             win.shared.refresh()
 
+        def after_chat() -> None:
+            win.wishes._run_now()
+
         def finish() -> None:
-            check("sin chats en bruno → selector vacío o con 1 fila", True)
+            convs = set(win.chat.model.convs)
+            check("chat: sala y mensaje privado abiertos", {"room:café", "pm:alicia"} <= convs, str(convs))
+            pm = win.chat.model.convs.get("pm:alicia")
+            check("chat: el mensaje privado llegó", bool(pm and pm.lines and "hola" in pm.lines[-1]))
+            check("deseos: aparecen resultados", win.wishes.table.store.get_n_items() >= 1,
+                  f"filas={win.wishes.table.store.get_n_items()}")
             if not SHOW:
                 a.quit()
 
-        for delay, fn in ((2500, after_search), (6000, after_download), (7500, after_browse), (10500, finish)):
+        for delay, fn in ((2500, after_search), (6000, after_download), (7500, after_browse), (9500, after_chat),
+                          (14500, finish)):
             GLib.timeout_add(delay, lambda f=fn: (f(), GLib.SOURCE_REMOVE)[1])
 
     app.connect("activate", activate)

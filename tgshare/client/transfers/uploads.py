@@ -159,7 +159,8 @@ class UploadManager:
             return await self._deny(w, "not_shared")
         if msg.offset > row["size"]:
             return await self._deny(w, "gone")
-        if not self.streamer.cache.contains(row["key"]):  # saldrá de Telegram: ¿cabe en el límite diario?
+        local = "path" in row.keys() and row["path"]  # noqa: SIM118 (sqlite3.Row)
+        if not local and not self.streamer.cache.contains(row["key"]):  # saldrá de Telegram: ¿límite diario?
             used = await self.used_today()
             if used + (row["size"] - msg.offset) > self.daily_limit:
                 self.bus.emit(DailyLimitReached(used, self.daily_limit))
@@ -189,7 +190,7 @@ class UploadManager:
                     return await self._deny(w, "gone")
                 except (TelegramUnavailable, ValueError):
                     return await self._deny(w, "gone")
-                sha = self.streamer.cache.sha256(row["key"])
+                sha = None if row["path"] else self.streamer.cache.sha256(row["key"])  # local: sin caché
                 await send(w, P.Ready(size, name, sha).to_dict())
                 self.bus.emit(TransferUpdate("up", uid, user, name, size, done, "transferring"))
                 last_emit, last_done, chunk = time.monotonic(), done, first

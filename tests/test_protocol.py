@@ -29,6 +29,16 @@ SAMPLES = [
     P.Ping(),
     P.Pong(),
     P.Error("rate_limit", "search"),
+    P.Pm("beto", "hola"),
+    P.PmIn("ana", "hola"),
+    P.Join("Música"),
+    P.Leave("Música"),
+    P.Say("Música", "¿alguien tiene el disco?"),
+    P.RoomIn("Música", "ana", "¿alguien tiene el disco?"),
+    P.RoomUsers("Música", ["ana", "beto"]),
+    P.RoomPresence("Música", "ana", True),
+    P.ListRooms(),
+    P.RoomList([{"name": "Música", "users": 2}]),
 ]
 PEER_SAMPLES = [
     P.Hello(1, "ana", "tok"),
@@ -128,3 +138,17 @@ def test_to_dict_validates_too():
         P.Login("a", "b", "uno", 0).to_dict()  # type: ignore[arg-type]
     with pytest.raises(ProtocolError):
         P.Denied("x").to_dict()
+
+
+@pytest.mark.parametrize("d", [
+    {"t": "pm", "to": "ana", "text": "   "},
+    {"t": "pm", "to": "ana", "text": "x" * 501},
+    {"t": "join", "room": ""},
+    {"t": "join", "room": " sala"},
+    {"t": "join", "room": "x" * 33},
+    {"t": "join", "room": "con\nsalto"},
+    {"t": "say", "room": "ok", "text": ""},
+])
+def test_chat_messages_are_validated(d):
+    with pytest.raises(P.ProtocolError):
+        P.parse_hub(d)

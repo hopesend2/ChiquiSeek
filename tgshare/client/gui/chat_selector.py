@@ -11,9 +11,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from ..shares.tree import TYPE_FOLDERS  # noqa: E402,I001
-from .context import GuiContext  # noqa: E402
+from .context import GuiContext, error_text  # noqa: E402
 from .models import ALL_TYPES, PRIVATE_WARNING, ChatEdit, ChatSelectorModel  # noqa: E402
-from .widgets import Table, confirm  # noqa: E402
+from .widgets import Table, confirm, pick_folder  # noqa: E402
 
 
 class ChatSelector(Adw.Window):
@@ -29,11 +29,18 @@ class ChatSelector(Adw.Window):
         self.search = Gtk.SearchEntry(placeholder_text="Filtrar por nombre…", hexpand=True)
         self.search.connect("search-changed", self._filter)
         self.status = Gtk.Label(label="Cargando tus chats…", xalign=0, css_classes=["dim-label"])
+        add_folder = Gtk.Button(label="Añadir carpeta…")
+        add_folder.set_tooltip_text("Comparte también una carpeta de tu disco, como en Soulseek")
+        add_folder.connect("clicked", lambda _b: pick_folder(self, "Carpeta que compartir", self._add_folder))
+        remove_folder = Gtk.Button(label="Quitar carpeta")
+        remove_folder.connect("clicked", lambda _b: self._remove_folder())
         save = Gtk.Button(label="Guardar e indexar", css_classes=["suggested-action"])
         save.connect("clicked", lambda _b: self._save())
         cancel = Gtk.Button(label="Cancelar")
         cancel.connect("clicked", lambda _b: self.close())
         bar = Gtk.Box(spacing=8, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
+        bar.append(add_folder)
+        bar.append(remove_folder)
         bar.append(self.status)
         spacer = Gtk.Box(hexpand=True)
         bar.append(spacer)
@@ -132,6 +139,24 @@ class ChatSelector(Adw.Window):
             w.set_popover(Gtk.Popover(child=box))
 
         t.widget_col("Tipos de archivo", types_setup, types_bind, width=220)
+
+    # ───── carpetas locales ─────
+    def _add_folder(self, path: str) -> None:
+        self.ctx.run(self.ctx.app.add_local_folder(path), lambda _id: self._reload(),
+                     lambda e: self.ctx.toast(error_text(e)))
+
+    def _remove_folder(self) -> None:
+        sel = self.table.selected()
+        if not sel or sel[0].kind != "folder":
+            return self.ctx.toast("Selecciona una carpeta local de la lista.")
+        chat = sel[0]
+        confirm(self, "Quitar carpeta", f"«{chat.title}» dejará de compartirse y se borrará su índice "
+                "(los archivos del disco no se tocan).", "Quitar",
+                lambda: self.ctx.run(self.ctx.app.remove_local_folder(chat.chat_id), lambda _r: self._reload()),
+                destructive=True)
+
+    def _reload(self) -> None:
+        self.ctx.run(self._load(), self._loaded)
 
     # ───── acciones ─────
     def _toggled(self, button: Gtk.CheckButton, e: ChatEdit) -> None:

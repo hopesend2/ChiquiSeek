@@ -69,7 +69,7 @@ class SharedTab(Gtk.Box):
 
     def _reindex(self) -> None:
         if self.ctx.app.tg_state != "connected":
-            return self.ctx.toast("Telegram no está conectado.")
+            self.ctx.toast("Telegram no está conectado: solo se reescanean las carpetas locales.")
         self.ctx.run(self._reindex_coro(), lambda _r: self.ctx.toast("Reindexando en segundo plano…"))
 
     async def _reindex_coro(self) -> None:

@@ -9,6 +9,9 @@ import platformdirs
 import tomli_w
 
 APP_NAME = "tgshare"
+# Hub de la red por defecto (como el servidor de Soulseek: lo opera quien mantiene la red, no cada usuario).
+# Vacío hasta que haya uno publicado: entonces el asistente pide la dirección. Ejemplo: "wss://hub.tgshare.net".
+DEFAULT_HUB_URL = ""
 
 
 def default_data_dir() -> Path:
@@ -21,7 +24,7 @@ class Config:
     api_id: int = 0
     api_hash: str = ""
     # Red tgshare (la contraseña no se guarda aquí)
-    hub_url: str = "ws://127.0.0.1:8765"
+    hub_url: str = DEFAULT_HUB_URL
     username: str = ""
     peer_port: int = 0            # 0 = elegir uno libre
     upnp: bool = True
@@ -34,6 +37,7 @@ class Config:
     tg_daily_limit_gb: int = 20
     cache_max_gb: int = 10
     ignored_users: list[str] | None = None
+    wish_interval_min: int = 30   # cada cuánto se repiten las búsquedas de la lista de deseos (mín. 5)
 
 
 class Paths:

@@ -142,6 +142,22 @@ class SearchModel:
     def title(self) -> str:
         return self.query if len(self.query) <= 20 else self.query[:19] + "…"
 
+    def alternatives(self, row: SearchRow) -> list[tuple[str, dict[str, Any]]]:
+        """Otras fuentes del MISMO archivo (misma `key` y tamaño) entre los resultados, las mejores primero:
+        con huecos libres antes que sin ellos y, a igualdad, con menos cola."""
+        key = row.item.get("key")
+        if not key:
+            return []
+        same = [r for r in self.rows if r is not row and r.user.lower() != row.user.lower()
+                and r.item.get("key") == key and r.size == row.size]
+        same.sort(key=lambda r: (r.slots <= 0, r.queue))
+        out, seen = [], set()
+        for r in same:
+            if r.user.lower() not in seen:
+                seen.add(r.user.lower())
+                out.append((r.user, r.item))
+        return out
+
 
 # ───────────────────────── árbol remoto / propio ─────────────────────────
 
@@ -171,7 +187,7 @@ def collect_files(node: TreeNode) -> list[dict[str, Any]]:
 # ───────────────────────── selector de chats ─────────────────────────
 
 ALL_TYPES = ("document", "audio", "video", "photo")
-KIND_TEXT = {"group": "Grupo", "supergroup": "Supergrupo", "channel": "Canal"}
+KIND_TEXT = {"group": "Grupo", "supergroup": "Supergrupo", "channel": "Canal", "folder": "Carpeta local"}
 PRIVATE_WARNING = ("Estás a punto de compartir un grupo. Su contenido será visible para cualquier usuario "
                    "de tgshare, no solo para los miembros del grupo.")
 
@@ -251,3 +267,132 @@ class ChatSelectorModel:
 
     def changes(self) -> dict[int, tuple[bool, str | None, list[str] | None]]:
         return {e.chat_id: (e.shared, e.alias.strip() or None, list(e.types)) for e in self.edits if e.dirty}
+
+
+# ───────────────────────── lista de deseos ─────────────────────────
+
+@dataclass
+class WishHitRow:
+    wish: str
+    user: str
+    name: str
+    folder: str
+    size: int
+    item: dict[str, Any] = field(repr=False)
+
+    def cells(self) -> list[str]:
+        return [self.wish, self.user, self.folder, self.name, format_size(self.size)]
+
+
+class WishHitsModel:
+    HEADERS = ["Deseo", "Usuario", "Carpeta", "Archivo", "Tamaño"]
+
+    def __init__(self) -> None:
+        self.rows: list[WishHitRow] = []
+
+    def add(self, hit: Any) -> list[WishHitRow]:
+        new = []
+        for it in hit.items:
+            *dirs, name = it["path"].split("/")
+            new.append(WishHitRow(hit.query, hit.user, name, "/".join(dirs), it["size"], it))
+        self.rows += new
+        return new
+
+
+# ───────────────────────── chat ─────────────────────────
+
+MAX_LINES = 1000
+
+
+@dataclass
+class Conversation:
+    key: str            # "room:<nombre en minúsculas>" | "pm:<usuario en minúsculas>"
+    kind: str           # room | pm
+    name: str
+    lines: list[str] = field(default_factory=list)
+    users: list[str] = field(default_factory=list)
+    unread: int = 0
+
+    @property
+    def title(self) -> str:
+        return ("# " if self.kind == "room" else "@ ") + self.name
+
+    def add(self, line: str) -> None:
+        self.lines.append(line)
+        del self.lines[:-MAX_LINES]
+
+
+class ChatModel:
+    """Salas y conversaciones privadas abiertas. Lógica pura; la vista solo pinta."""
+
+    def __init__(self, me: str = "", clock: Any = None) -> None:
+        import time
+
+        self.me = me
+        self._clock = clock or time.localtime
+        self.convs: dict[str, Conversation] = {}
+        self.current: str | None = None
+
+    def _stamp(self) -> str:
+        t = self._clock()
+        return f"{t.tm_hour:02d}:{t.tm_min:02d}"
+
+    def _get(self, kind: str, name: str) -> Conversation:
+        key = f"{kind}:{name.lower()}"
+        if key not in self.convs:
+            self.convs[key] = Conversation(key, kind, name)
+            if self.current is None:
+                self.current = key
+        return self.convs[key]
+
+    def _touch(self, c: Conversation) -> None:
+        if c.key != self.current:
+            c.unread += 1
+
+    def open_room(self, name: str) -> Conversation:
+        return self._get("room", name)
+
+    def open_pm(self, user: str) -> Conversation:
+        return self._get("pm", user)
+
+    def close(self, key: str) -> None:
+        self.convs.pop(key, None)
+        if self.current == key:
+            self.current = next(iter(self.convs), None)
+
+    def select(self, key: str) -> None:
+        if key in self.convs:
+            self.current = key
+            self.convs[key].unread = 0
+
+    def on_room_message(self, room: str, user: str, text: str) -> Conversation:
+        c = self._get("room", room)
+        c.add(f"[{self._stamp()}] {user}: {text}")
+        self._touch(c)
+        return c
+
+    def on_pm(self, user: str, text: str) -> Conversation:
+        c = self._get("pm", user)
+        c.add(f"[{self._stamp()}] {user}: {text}")
+        self._touch(c)
+        return c
+
+    def on_own_pm(self, user: str, text: str) -> Conversation:
+        c = self._get("pm", user)
+        c.add(f"[{self._stamp()}] {self.me or 'yo'}: {text}")
+        return c
+
+    def on_users(self, room: str, users: list[str]) -> Conversation:
+        c = self._get("room", room)
+        c.users = sorted(users, key=str.casefold)
+        c.add(f"— Entras en «{room}» ({len(users)} usuarios) —")
+        return c
+
+    def on_presence(self, room: str, user: str, joined: bool) -> Conversation:
+        c = self._get("room", room)
+        if joined and user not in c.users:
+            c.users = sorted([*c.users, user], key=str.casefold)
+        if not joined:
+            c.users = [u for u in c.users if u != user]
+        c.add(f"— {user} {'entra en' if joined else 'sale de'} la sala —")
+        return c

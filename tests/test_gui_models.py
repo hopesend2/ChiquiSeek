@@ -137,3 +137,52 @@ def test_textos_de_error():
     assert "incorrecto" in error_text(BadCode())
     assert "ana" in error_text(PeerOffline("ana"))
     assert "hub" in error_text(TimeoutError())
+
+
+def test_alternativas_misma_key_mejores_primero():
+    def it(i, key="tg-d1", size=1000):
+        return {"id": i, "path": "A/Audio/x.mp3", "size": size, "kind": "audio", "dur": 5, "key": key}
+
+    sm = SearchModel("t", "x")
+    sm.add(SearchResults("t", "ana", [it(1)], 0, 9))
+    sm.add(SearchResults("t", "beto", [it(2)], 0, 1))      # sin huecos
+    sm.add(SearchResults("t", "carl", [it(3)], 2, 5))      # con huecos y cola 5
+    sm.add(SearchResults("t", "dani", [it(4)], 2, 0))      # con huecos y sin cola: el mejor
+    sm.add(SearchResults("t", "eva", [it(5, key="tg-d2")], 3, 0))      # otro archivo
+    sm.add(SearchResults("t", "fran", [it(6, size=999)], 3, 0))        # mismo key pero otro tamaño
+    sm.add(SearchResults("t", "ana", [it(7)], 0, 9))                   # mismo usuario: no cuenta
+    assert [u for u, _ in sm.alternatives(sm.rows[0])] == ["dani", "carl", "beto"]
+
+
+def test_hits_de_deseos():
+    from types import SimpleNamespace
+
+    from tgshare.client.gui.models import WishHitsModel
+
+    m = WishHitsModel()
+    new = m.add(SimpleNamespace(query="jazz", user="ana", items=[
+        {"path": "Mis/Audio/a.mp3", "size": 2048, "key": "k"}]))
+    assert new[0].cells() == ["jazz", "ana", "Mis/Audio", "a.mp3", "2,0 KB"]
+
+
+def test_modelo_de_chat():
+    import time
+
+    from tgshare.client.gui.models import ChatModel
+
+    m = ChatModel("yo", clock=lambda: time.struct_time((2026, 1, 1, 9, 5, 0, 0, 1, 0)))
+    r = m.on_users("Café", ["zoe", "Ana"])
+    assert r.users == ["Ana", "zoe"] and m.current == "room:café"
+    m.on_room_message("café", "Ana", "hola")  # no distingue mayúsculas
+    assert r.lines[-1] == "[09:05] Ana: hola" and r.unread == 0  # es la conversación actual
+    pm = m.on_pm("beto", "psst")
+    assert pm.unread == 1 and pm.title == "@ beto" and r.title == "# Café"
+    m.select("pm:beto")
+    assert pm.unread == 0
+    m.on_own_pm("beto", "hola")
+    assert pm.lines[-1] == "[09:05] yo: hola"
+    m.on_presence("Café", "carl", True)
+    m.on_presence("Café", "Ana", False)
+    assert r.users == ["carl", "zoe"]
+    m.close("pm:beto")
+    assert m.current == "room:café" and "pm:beto" not in m.convs

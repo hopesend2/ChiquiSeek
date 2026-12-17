@@ -96,6 +96,47 @@ class PortStatus:
 
 
 @dataclass
+class PmReceived:
+    user: str
+    text: str
+
+
+@dataclass
+class RoomMessage:
+    room: str
+    user: str
+    text: str
+
+
+@dataclass
+class RoomUsersEvent:
+    room: str
+    users: list[str]
+
+
+@dataclass
+class RoomPresenceEvent:
+    room: str
+    user: str
+    joined: bool
+
+
+@dataclass
+class RoomListEvent:
+    rooms: list[dict]
+
+
+@dataclass
+class WishHit:
+    """Una búsqueda de la lista de deseos encontró archivos que no habías visto."""
+
+    wish_id: int
+    query: str
+    user: str
+    items: list[dict]
+
+
+@dataclass
 class DailyLimitReached:
     used: int
     limit: int
@@ -109,7 +150,11 @@ class EventBus:
     def subscribe(self, event_type: type, cb: Callable[[Any], Any]) -> Callable[[], None]:
         """Registra `cb` (función normal o corrutina). Devuelve la función para darse de baja."""
         self._subs.setdefault(event_type, []).append(cb)
-        return lambda: self._subs[event_type].remove(cb)
+        def unsubscribe() -> None:
+            if cb in self._subs.get(event_type, ()):  # darse de baja dos veces no es un error
+                self._subs[event_type].remove(cb)
+
+        return unsubscribe
 
     def emit(self, event: Any) -> None:
         for cb in list(self._subs.get(type(event), ())):

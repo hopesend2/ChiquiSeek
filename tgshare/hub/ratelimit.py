@@ -29,6 +29,7 @@ LIMITS: dict[str, tuple[float, float]] = {
     "search": (0.5, 1.0),
     "browse": (0.2, 1.0),
     "connect": (5.0, 5.0),
+    "chat": (1.0, 5.0),  # mensajes privados, mensajes de sala, entrar/salir
 }
 
 

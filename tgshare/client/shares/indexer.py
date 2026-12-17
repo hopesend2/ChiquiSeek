@@ -46,7 +46,7 @@ class Indexer:
 
     async def index_all(self) -> None:
         for chat in await self.db.list_chats(shared_only=True):
-            if chat["available"]:
+            if chat["available"] and chat["kind"] != "folder":  # las carpetas locales las indexa LocalIndexer
                 await self.index_chat(chat["chat_id"])
 
     async def index_chat(self, chat_id: int) -> None:

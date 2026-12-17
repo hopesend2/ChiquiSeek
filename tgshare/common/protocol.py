@@ -13,6 +13,10 @@ from typing import Any, ClassVar
 PROTOCOL_VERSION = 1
 
 MAX_QUERY = 200
+MAX_TEXT = 500          # mensajes de chat
+MAX_ROOM = 32           # nombre de sala
+MAX_ROOMS_PER_USER = 10
+MAX_ROOM_USERS = 1000
 MAX_ITEMS = 100
 MAX_BROWSE_DATA = 4 * 1024 * 1024  # bytes del campo `data` (base64)
 KINDS = ("document", "audio", "video", "photo")
@@ -327,6 +331,100 @@ class RelayIn(Message):
     port: int
 
 
+def _check_room(room: str) -> None:
+    if not 1 <= len(room) <= MAX_ROOM or room != room.strip() or not room.isprintable():
+        raise ProtocolError("nombre de sala inválido")
+
+
+def _check_text(text: str) -> None:
+    if not text.strip() or len(text) > MAX_TEXT:
+        raise ProtocolError("texto vacío o demasiado largo")
+
+
+# ── mensajes privados y salas (Fase 9). Nada se guarda en el hub: solo se reenvía a los conectados ──
+@dataclass
+class Pm(Message):
+    T: ClassVar[str] = "pm"
+    to: str
+    text: str
+
+    def validate(self) -> None:
+        _check_name(self.to)
+        _check_text(self.text)
+
+
+@dataclass
+class PmIn(Message):
+    T: ClassVar[str] = "pm_in"
+    from_: str = _alias("from")
+    text: str = ""
+
+
+@dataclass
+class Join(Message):
+    T: ClassVar[str] = "join"
+    room: str
+
+    def validate(self) -> None:
+        _check_room(self.room)
+
+
+@dataclass
+class Leave(Message):
+    T: ClassVar[str] = "leave"
+    room: str
+
+    def validate(self) -> None:
+        _check_room(self.room)
+
+
+@dataclass
+class Say(Message):
+    T: ClassVar[str] = "say"
+    room: str
+    text: str
+
+    def validate(self) -> None:
+        _check_room(self.room)
+        _check_text(self.text)
+
+
+@dataclass
+class RoomIn(Message):
+    T: ClassVar[str] = "room_in"
+    room: str
+    from_: str = _alias("from")
+    text: str = ""
+
+
+@dataclass
+class RoomUsers(Message):
+    """Al entrar en una sala: quién hay (incluido tú)."""
+
+    T: ClassVar[str] = "room_users"
+    room: str
+    users: list[str]
+
+
+@dataclass
+class RoomPresence(Message):
+    T: ClassVar[str] = "room_presence"
+    room: str
+    user: str
+    joined: bool
+
+
+@dataclass
+class ListRooms(Message):
+    T: ClassVar[str] = "list_rooms"
+
+
+@dataclass
+class RoomList(Message):
+    T: ClassVar[str] = "room_list"
+    rooms: list[dict]  # [{"name": str, "users": int}]
+
+
 @dataclass
 class Ping(Message):
     T: ClassVar[str] = "ping"
@@ -407,7 +505,7 @@ HUB_MESSAGES: dict[str, type[Message]] = {
     for c in (
         Login, LoginOk, LoginErr, Status, Search, SearchIn, Results, ResultsIn, Browse, BrowseIn,
         BrowseData, BrowseDataIn, Connect, ConnectInfo, ConnectIn, Reverse, ReverseIn, Relay, RelayIn,
-        Ping, Pong, Error,
+        Ping, Pong, Error, Pm, PmIn, Join, Leave, Say, RoomIn, RoomUsers, RoomPresence, ListRooms, RoomList,
     )
 }
 PEER_MESSAGES: dict[str, type[Message]] = {

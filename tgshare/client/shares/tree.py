@@ -23,6 +23,9 @@ def make_item(row: Any, path: str) -> dict[str, Any]:
 def row_path(row: Any) -> str:
     """Ruta sin resolver duplicados (para resultados de búsqueda)."""
     folder = folder_name(row["chat_alias"], row["chat_title"])
+    keys = row.keys() if hasattr(row, "keys") else ()
+    if "subdir" in keys and row["subdir"] is not None:  # carpeta local: se conserva su estructura
+        return "/".join(p for p in (folder, row["subdir"], row["name"]) if p)
     return "/".join((folder, TYPE_FOLDERS[row["kind"]], row["name"]))
 
 

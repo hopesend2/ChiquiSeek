@@ -11,17 +11,24 @@ from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
 from ..events import HubStatus, PortStatus, SharesChanged, TelegramStatus  # noqa: E402
 from .browse_tab import BrowseTab  # noqa: E402
+from .chat_tab import ChatTab  # noqa: E402
 from .context import GuiContext  # noqa: E402
 from .search_tab import SearchTab  # noqa: E402
 from .settings_dialog import SettingsDialog  # noqa: E402
 from .shared_tab import SharedTab  # noqa: E402
 from .transfers_tab import TransfersTab  # noqa: E402
+from .wishlist_tab import WishlistTab  # noqa: E402
 from .wizard import Wizard  # noqa: E402
 
 TG_TEXT = {"no_api": "Telegram: sin configurar", "need_login": "Telegram: falta iniciar sesión",
            "connected": "Telegram: conectado", "offline": "Telegram: sin conexión"}
 PORT_TEXT = {"upnp": "Puerto: abierto (UPnP)", "failed": "Puerto: cerrado (sin UPnP)",
              "disabled": "Puerto: UPnP desactivado", "no_listener": "Puerto: sin escucha"}
+
+
+def ctx_toast(ctx: GuiContext) -> Callable[[str], None]:
+    """Los toasts se enganchan después de crear la ventana: se resuelve `ctx.toast` en el momento de usarlo."""
+    return lambda msg: ctx.toast(msg)
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -34,13 +41,17 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.stack = Adw.ViewStack()
         self.browse = BrowseTab(ctx, lambda: self.stack.set_visible_child_name("browse"))
-        self.search = SearchTab(self, ctx, self.browse.open_user)
+        self.chat = ChatTab(self, ctx, ctx_toast(ctx), lambda: self.stack.set_visible_child_name("chat"))
+        self.search = SearchTab(self, ctx, self.browse.open_user, self.chat.open_pm)
         self.shared = SharedTab(self, ctx)
         self.transfers = TransfersTab(self, ctx)
+        self.wishes = WishlistTab(ctx, ctx_toast(ctx))
         for name, title, icon, w in [("search", "Buscar", "system-search-symbolic", self.search),
                                      ("shared", "Compartidos", "folder-symbolic", self.shared),
                                      ("browse", "Explorar", "avatar-default-symbolic", self.browse),
-                                     ("transfers", "Transferencias", "folder-download-symbolic", self.transfers)]:
+                                     ("transfers", "Transferencias", "folder-download-symbolic", self.transfers),
+                                     ("wishes", "Deseos", "starred-symbolic", self.wishes),
+                                     ("chat", "Chat", "user-available-symbolic", self.chat)]:
             self.stack.add_titled_with_icon(w, name, title, icon)
 
         header = Adw.HeaderBar()
@@ -106,6 +117,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _after_wizard(self) -> None:
         self.transfers.load_existing()
         self.shared.refresh()
+        self.wishes.refresh()
         self.ctx.toast("Conectado a la red tgshare.")
 
     def first_step(self) -> str | None:

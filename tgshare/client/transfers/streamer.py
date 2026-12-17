@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -38,6 +39,18 @@ class Streamer:
         size, key = row["size"], row["key"]
         if not 0 <= offset <= size:
             raise ValueError(f"offset fuera de rango: {offset} (tamaño {size})")
+
+        # archivo de una carpeta local: se lee del disco, sin Telegram ni caché
+        local = row["path"] if "path" in row.keys() else None
+        if local:
+            try:
+                if os.stat(local).st_size != size:
+                    raise FileGone(key)  # cambió desde el último escaneo; el próximo lo actualizará
+            except OSError as e:
+                raise FileGone(key) from e
+            async for chunk in self._read_file(local, offset):
+                yield chunk
+            return
 
         lease = self.cache.acquire(key)
         if lease is not None:

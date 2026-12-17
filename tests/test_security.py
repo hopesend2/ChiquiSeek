@@ -181,7 +181,7 @@ async def test_download_refuses_when_the_disk_cannot_hold_it(tmp_path, hub, pnod
 
 
 @pytest.mark.parametrize("url", ["wss://hub.ejemplo.com", "ws://127.0.0.1:8765", "ws://localhost:8765",
-                                 "ws://192.168.1.20:8765", "ws://[::1]:8765"])
+                                 "ws://192.168.1.20:8765", "ws://[::1]:8765", "ws://100.101.102.103:8765"])
 def test_hub_url_allowed(url):
     from tgshare.client.core import check_hub_url
 

@@ -31,7 +31,10 @@ MAX_PROTOCOL_ERRORS = 5
 PURGE_ABOVE = 1000  # nº de tokens a partir del cual se purgan los caducados
 
 # Qué cubo de rate limit gasta cada mensaje (además del general de 50/s)
-RATE_KIND: dict[type[Message], str] = {P.Search: "search", P.Browse: "browse", P.Connect: "connect"}
+RATE_KIND: dict[type[Message], str] = {
+    P.Search: "search", P.Browse: "browse", P.Connect: "connect",
+    P.Pm: "chat", P.Say: "chat", P.Join: "chat", P.Leave: "chat",
+}
 
 
 @dataclass
@@ -47,6 +50,7 @@ class Session:
     protocol_errors: int = 0
     out: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(OUT_QUEUE_MAX))
     tasks: list[asyncio.Task] = field(default_factory=list)
+    rooms: set[str] = field(default_factory=set)  # claves (minúsculas) de las salas en las que está
 
     @property
     def key(self) -> str:
@@ -74,6 +78,7 @@ class HubServer:
         self.searches: dict[str, tuple[str, float]] = {}  # tok -> (buscador, caducidad)
         self.browses: dict[str, tuple[str, str, float]] = {}  # tok -> (solicitante, objetivo, caducidad)
         self.connects: dict[str, tuple[str, str, float]] = {}  # tok -> (A, B, caducidad)
+        self.rooms: dict[str, tuple[str, set[str]]] = {}  # clave -> (nombre visible, usuarios (claves))
         self.relay: Relay | None = None
         self._server: Server | None = None
         self._owns_users = False
@@ -81,7 +86,8 @@ class HubServer:
             P.Status: self._on_status, P.Search: self._on_search, P.Results: self._on_results,
             P.Browse: self._on_browse, P.BrowseData: self._on_browse_data, P.Connect: self._on_connect,
             P.Reverse: self._on_reverse, P.Relay: self._on_relay, P.Ping: self._on_ping,
-            P.Pong: lambda s, m: None,
+            P.Pong: lambda s, m: None, P.Pm: self._on_pm, P.Join: self._on_join, P.Leave: self._on_leave,
+            P.Say: self._on_say, P.ListRooms: self._on_list_rooms,
         }
 
     @classmethod
@@ -143,6 +149,8 @@ class HubServer:
                     t.cancel()
                 if self.sessions.get(sess.key) is sess:  # una sesión reemplazada no borra a la nueva
                     del self.sessions[sess.key]
+                    for room in list(sess.rooms):
+                        self._leave(sess, room)
 
     async def _login(self, ws: ServerConnection) -> Session | None:
         try:
@@ -295,6 +303,64 @@ class HubServer:
         target = self._find(m.to)
         if target is not None:
             target.send(P.ResultsIn(m.tok, sess.user, m.items, m.slots, m.queue))
+
+    # ───────────── chat (Fase 9): todo en memoria, sin historial ─────────────
+    def _on_pm(self, sess: Session, m: P.Pm) -> None:
+        target = self._find(m.to)
+        if target is None or target is sess:
+            sess.send(P.Error("user_offline", "pm"))
+            return
+        target.send(P.PmIn(sess.user, m.text))
+
+    def _members(self, key: str) -> list[Session]:
+        entry = self.rooms.get(key)
+        return [s for u in (entry[1] if entry else ()) if (s := self.sessions.get(u)) is not None]
+
+    def _on_join(self, sess: Session, m: P.Join) -> None:
+        key = m.room.lower()
+        if key in sess.rooms:
+            return
+        entry = self.rooms.get(key)
+        if len(sess.rooms) >= P.MAX_ROOMS_PER_USER or (entry and len(entry[1]) >= P.MAX_ROOM_USERS):
+            sess.send(P.Error("room_limit", "join"))
+            return
+        if entry is None:
+            entry = self.rooms[key] = (m.room, set())
+        entry[1].add(sess.key)
+        sess.rooms.add(key)
+        names = sorted(self.sessions[u].user for u in entry[1] if u in self.sessions)
+        sess.send(P.RoomUsers(entry[0], names))
+        for other in self._members(key):
+            if other is not sess:
+                other.send(P.RoomPresence(entry[0], sess.user, True))
+
+    def _leave(self, sess: Session, key: str) -> None:
+        entry = self.rooms.get(key)
+        sess.rooms.discard(key)
+        if entry is None:
+            return
+        entry[1].discard(sess.key)
+        if not entry[1]:
+            del self.rooms[key]  # una sala vacía desaparece
+            return
+        for other in self._members(key):
+            other.send(P.RoomPresence(entry[0], sess.user, False))
+
+    def _on_leave(self, sess: Session, m: P.Leave) -> None:
+        self._leave(sess, m.room.lower())
+
+    def _on_say(self, sess: Session, m: P.Say) -> None:
+        key = m.room.lower()
+        if key not in sess.rooms:
+            sess.send(P.Error("not_in_room", "say"))
+            return
+        out = json.dumps(P.RoomIn(self.rooms[key][0], sess.user, m.text).to_dict(), ensure_ascii=False)
+        for member in self._members(key):  # incluido el que habla: todos ven el mismo orden
+            member.send(out)
+
+    def _on_list_rooms(self, sess: Session, m: P.ListRooms) -> None:
+        top = sorted(self.rooms.values(), key=lambda e: -len(e[1]))[:100]
+        sess.send(P.RoomList([{"name": name, "users": len(users)} for name, users in top]))
 
     def _on_browse(self, sess: Session, m: P.Browse) -> None:
         target = self._find(m.to)

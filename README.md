@@ -5,11 +5,15 @@ Telegram** con otros usuarios de la red tgshare. Solo se comparte un índice (no
 archivos siguen en Telegram y se envían bajo demanda, directamente entre usuarios.
 
 ```
- tú ──(WSS)──► hub  ◄──(WSS)── otro usuario        búsquedas, lista de usuarios
+ tú ──(WSS)──► hub de la red ◄──(WSS)── otro usuario     búsquedas, lista de usuarios
  tú ◄════════ TCP directo / inverso / relé ════════► otro usuario        transferencias
 ```
 
 Funciona en **Windows y Linux** (interfaz GTK4 + libadwaita).
+
+Además de tus chats de Telegram puedes compartir **carpetas de tu disco**, descargar un mismo archivo desde
+varios usuarios (si uno falla, sigue con otro), chatear en **salas** y por **mensaje privado**, y apuntar
+búsquedas a tu **lista de deseos** para que se repitan solas.
 
 ## Léelo antes de usarlo
 
@@ -52,7 +56,7 @@ ejecutar `tgshare.exe`). No hace falta instalar Python ni GTK. Para generar esto
 ### Primer arranque
 
 El asistente pide, por orden: tu `api_id`/`api_hash` → teléfono → código de Telegram → contraseña de dos pasos
-(si la tienes) → dirección del hub, nombre de usuario y contraseña de tgshare. Después, en la pestaña
+(si la tienes) → nombre de usuario y contraseña de tgshare (el hub de la red va por defecto). Después, en la pestaña
 **Compartidos**, «Elegir chats…» y «Guardar e indexar».
 
 Varias instancias en el mismo PC: `tgshare-gui --data-dir /ruta/otra`. Los datos están en
@@ -62,10 +66,24 @@ Varias instancias en el mismo PC: `tgshare-gui --data-dir /ruta/otra`. Los datos
 **Puertos:** tgshare escucha en un puerto TCP (Ajustes → Red; 0 = automático) y lo abre con UPnP si el router lo
 permite. Si no, las conexiones salen por modo inverso o por el relé del hub, más lentas.
 
-## Instalar un hub
+## La red y el hub (solo para quien la opere)
 
-Cualquiera puede operar su propio hub; los clientes eligen a cuál conectarse (`--hub` o Ajustes). Necesitas un
-servidor con Docker y un dominio.
+Como en SoulseekQt, **los usuarios no montan ningún servidor**: instalan el cliente, eligen un nombre y ya están
+en la red. El *hub* es el equivalente al servidor de Soulseek: lo opera quien mantiene la red (una sola vez) y por
+él pasan los logins, las búsquedas y la presentación entre usuarios. **Nunca pasan archivos por él**, salvo el relé
+opcional de último recurso.
+
+El cliente trae una dirección de hub por defecto (`DEFAULT_HUB_URL` en `tgshare/client/config.py`; vacía hasta que
+se publique uno, y entonces el asistente la pide). Quien quiera otra red usa «Avanzado» en el asistente o
+`--hub wss://…`.
+
+Para operar un hub hay tres niveles, de menos a más trabajo:
+
+1. **Probar o jugar en tu red local:** `tgshare-hub` en cualquier PC (sin Docker ni dominio) y los clientes con
+   `--hub ws://IP-DEL-PC:8765`. El cliente solo admite `ws://` sin cifrar en la red local.
+2. **Amigos fuera de tu red, sin servidor de pago:** el mismo `tgshare-hub` en tu PC, expuesto con un túnel
+   (Tailscale, Cloudflare Tunnel…) que te da una dirección `wss://`.
+3. **Red pública:** un servidor pequeño con dominio. Con Docker:
 
 ```sh
 cd deploy
@@ -75,8 +93,8 @@ docker compose up -d --build
 
 - Caddy obtiene el certificado y publica `wss://HUB_DOMAIN` (puertos 80 y 443).
 - El relé TCP de respaldo queda en el puerto **8766** (ábrelo en el cortafuegos). Para desactivarlo, añade
-  `--no-relay` en `docker-compose.yml`: los clientes sin puertos abiertos solo podrán conectar si uno de los dos
-  tiene el puerto accesible.
+  `--no-relay` en `docker-compose.yml`: los usuarios sin puertos abiertos solo podrán conectar si el otro tiene
+  el suyo accesible.
 - Los datos (usuarios con contraseña argon2id) están en el volumen `hub-data`. El hub **no guarda búsquedas ni
   IPs** en disco.
 - Sin Docker: `pip install ".[hub]"` y `tgshare-hub --host 0.0.0.0 --port 8765 --db hub.db` (pon un proxy TLS

@@ -14,8 +14,9 @@ from ..common.names import safe_dirname
 from .search_query import build_fts_query
 from .telegram.source import KINDS, TgChat, TgFile
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DEFAULT_TYPES = "document,audio,video"
+LOCAL_BASE = -(2**50)  # ids de «chat» de las carpetas locales: lejos de los de Telegram
 
 SCHEMA_V1 = """
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
@@ -81,8 +82,31 @@ CREATE TABLE downloads(
 CREATE TABLE ignored_users(username TEXT PRIMARY KEY);
 """
 
+# Fase 9: carpetas locales (chats de tipo 'folder'), descarga multi-fuente y lista de deseos.
+SCHEMA_V2 = """
+ALTER TABLE chats ADD COLUMN path TEXT;
+ALTER TABLE files ADD COLUMN path TEXT;
+ALTER TABLE files ADD COLUMN subdir TEXT;
+ALTER TABLE files ADD COLUMN mtime INTEGER;
+ALTER TABLE downloads ADD COLUMN key TEXT;
+ALTER TABLE downloads ADD COLUMN alts TEXT;
+
+CREATE TABLE wishes(
+  id         INTEGER PRIMARY KEY,
+  query      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  last_run   TEXT
+);
+CREATE TABLE wish_seen(
+  wish_id INTEGER NOT NULL,
+  key     TEXT NOT NULL,
+  PRIMARY KEY(wish_id, key)
+);
+"""
+
 # Migraciones: MIGRATIONS[n] lleva de la versión n-1 a la n. La versión 1 es el esquema inicial.
-MIGRATIONS: dict[int, str] = {1: SCHEMA_V1}
+MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2}
 
 
 def _now() -> str:
@@ -174,13 +198,99 @@ class Database:
                 )
             ids = [c.chat_id for c in chats]
             marks = ",".join("?" * len(ids))
-            where = f" WHERE chat_id NOT IN ({marks})" if ids else ""
-            await self.conn.execute("UPDATE chats SET available=0" + where, ids)
+            where = f" AND chat_id NOT IN ({marks})" if ids else ""
+            # las carpetas locales no aparecen en Telegram: su disponibilidad la decide el indexador local
+            await self.conn.execute("UPDATE chats SET available=0 WHERE kind!='folder'" + where, ids)
             for c in chats:  # el título puede cambiar la carpeta (si no hay alias)
                 row = await self.get_chat(c.chat_id)
                 new = folder_name(row["alias"], row["title"])
                 if c.chat_id in old and old[c.chat_id] != new:
                     await self._refresh_fts_folder(c.chat_id, old[c.chat_id], new)
+
+    # ---------- carpetas locales (Fase 9) ----------
+    async def add_folder(self, path: str, alias: str | None = None) -> int:
+        """Registra una carpeta local como un «chat» de tipo folder. Si ya estaba, devuelve el mismo id."""
+        row = await (await self.conn.execute("SELECT chat_id FROM chats WHERE kind='folder' AND path=?",
+                                             (path,))).fetchone()
+        if row:
+            return row["chat_id"]
+        async with self.transaction():
+            low = await (await self.conn.execute(
+                "SELECT MIN(chat_id) FROM chats WHERE chat_id<=?", (LOCAL_BASE,))).fetchone()
+            new_id = (low[0] - 1) if low[0] is not None else LOCAL_BASE
+            title = Path(path).name or path
+            await self.conn.execute(
+                "INSERT INTO chats(chat_id, title, kind, protected, shared, alias, types, available, path) "
+                "VALUES(?,?,?,0,0,?,?,1,?)",
+                (new_id, title, "folder", (alias or "").strip() or None, "document,audio,video,photo", path))
+        return new_id
+
+    async def remove_folder(self, chat_id: int) -> None:
+        """Quita la carpeta y todo su índice."""
+        chat = await self.get_chat(chat_id)
+        if chat is None or chat["kind"] != "folder":
+            return
+        async with self.transaction():
+            folder = folder_name(chat["alias"], chat["title"])
+            rows = await (await self.conn.execute(
+                "SELECT id, name, performer, title FROM files WHERE chat_id=? AND deleted=0", (chat_id,)
+            )).fetchall()
+            for r in rows:
+                await self._fts_delete(r["id"], r["name"], r["performer"], r["title"], folder)
+            await self.conn.execute("DELETE FROM files WHERE chat_id=?", (chat_id,))
+            await self.conn.execute("DELETE FROM chats WHERE chat_id=?", (chat_id,))
+
+    async def set_available(self, chat_id: int, available: bool) -> None:
+        async with self.transaction():
+            await self.conn.execute("UPDATE chats SET available=? WHERE chat_id=?",
+                                    (int(available), chat_id))
+
+    async def local_files(self, chat_id: int) -> list[aiosqlite.Row]:
+        cur = await self.conn.execute("SELECT * FROM files WHERE chat_id=?", (chat_id,))
+        return list(await cur.fetchall())
+
+    async def sync_local_files(self, chat_id: int, found: list[Any], folder: str) -> tuple[int, int, int]:
+        """Pone el índice de la carpeta al día con lo encontrado en disco (todo o nada).
+
+        `found`: objetos con path, subdir, name, size, mtime, kind, key.
+        Devuelve (nuevos, cambiados, borrados).
+        """
+        added = changed = removed = 0
+        async with self.transaction():
+            old = {r["path"]: r for r in await self.local_files(chat_id)}
+            seen: set[str] = set()
+            next_msg = (await (await self.conn.execute(
+                "SELECT COALESCE(MAX(msg_id), 0) FROM files WHERE chat_id=?", (chat_id,))).fetchone())[0]
+            for f in found:
+                seen.add(f.path)
+                r = old.get(f.path)
+                if r is None:
+                    next_msg += 1
+                    cur = await self.conn.execute(
+                        "INSERT INTO files(chat_id, msg_id, key, kind, name, size, path, subdir, mtime) "
+                        "VALUES(?,?,?,?,?,?,?,?,?)",
+                        (chat_id, next_msg, f.key, f.kind, f.name, f.size, f.path, f.subdir, f.mtime))
+                    await self._fts_insert(cur.lastrowid, f.name, folder)
+                    added += 1
+                    continue
+                if r["deleted"]:  # reapareció
+                    await self._fts_insert(r["id"], r["name"], folder)
+                if r["deleted"] or (r["size"], r["mtime"], r["kind"]) != (f.size, f.mtime, f.kind):
+                    await self.conn.execute(
+                        "UPDATE files SET size=?, mtime=?, kind=?, key=?, deleted=0 WHERE id=?",
+                        (f.size, f.mtime, f.kind, f.key, r["id"]))
+                    changed += 1
+            for p, r in old.items():
+                if p not in seen and not r["deleted"]:
+                    await self._fts_delete(r["id"], r["name"], r["performer"], r["title"], folder)
+                    await self.conn.execute("UPDATE files SET deleted=1 WHERE id=?", (r["id"],))
+                    removed += 1
+        return added, changed, removed
+
+    async def _fts_insert(self, rowid: int, name: str, folder: str) -> None:
+        await self.conn.execute(
+            "INSERT INTO files_fts(rowid, name, performer, title, folder) VALUES(?,?,?,?,?)",
+            (rowid, name, "", "", folder))
 
     async def get_chat(self, chat_id: int) -> aiosqlite.Row | None:
         return await (await self.conn.execute("SELECT * FROM chats WHERE chat_id=?", (chat_id,))).fetchone()
@@ -384,6 +494,45 @@ class Database:
         )
         return await cur.fetchone()
 
+    # ---------- lista de deseos ----------
+    async def add_wish(self, query: str) -> int:
+        query = " ".join(query.split())
+        if not query:
+            raise ValueError("búsqueda vacía")
+        async with self.transaction():
+            await self.conn.execute(
+                "INSERT OR IGNORE INTO wishes(query, created_at) VALUES(?,?)", (query, _now()))
+        row = await (await self.conn.execute("SELECT id FROM wishes WHERE query=?", (query,))).fetchone()
+        return row["id"]
+
+    async def list_wishes(self, enabled_only: bool = False) -> list[aiosqlite.Row]:
+        q = "SELECT * FROM wishes" + (" WHERE enabled=1" if enabled_only else "") + " ORDER BY id"
+        return list(await (await self.conn.execute(q)).fetchall())
+
+    async def remove_wish(self, wish_id: int) -> None:
+        async with self.transaction():
+            await self.conn.execute("DELETE FROM wish_seen WHERE wish_id=?", (wish_id,))
+            await self.conn.execute("DELETE FROM wishes WHERE id=?", (wish_id,))
+
+    async def set_wish_enabled(self, wish_id: int, enabled: bool) -> None:
+        async with self.transaction():
+            await self.conn.execute("UPDATE wishes SET enabled=? WHERE id=?", (int(enabled), wish_id))
+
+    async def wish_mark_seen(self, wish_id: int, keys: Iterable[str]) -> list[str]:
+        """Registra las claves vistas y devuelve solo las que eran nuevas."""
+        new = []
+        async with self.transaction():
+            for k in dict.fromkeys(keys):
+                cur = await self.conn.execute(
+                    "INSERT OR IGNORE INTO wish_seen(wish_id, key) VALUES(?,?)", (wish_id, k))
+                if cur.rowcount == 1:
+                    new.append(k)
+        return new
+
+    async def touch_wish(self, wish_id: int) -> None:
+        async with self.transaction():
+            await self.conn.execute("UPDATE wishes SET last_run=? WHERE id=?", (_now(), wish_id))
+
     # ---------- usuarios ignorados ----------
     async def list_ignored(self) -> set[str]:
         rows = await (await self.conn.execute("SELECT username FROM ignored_users")).fetchall()
@@ -401,17 +550,19 @@ class Database:
                 )
 
     # ---------- descargas ----------
-    _DOWNLOAD_COLS = {"received", "state", "error", "sha256", "size", "local_path"}
+    _DOWNLOAD_COLS = {"received", "state", "error", "sha256", "size", "local_path", "peer", "remote_id",
+                      "alts"}
     FINAL_STATES = ("done", "cancelled")
 
     async def add_download(self, peer: str, remote_id: int, remote_path: str, size: int, local_path: str,
-                           state: str = "queued_local") -> int:
+                           state: str = "queued_local", key: str | None = None,
+                           alts: str | None = None) -> int:
         now = _now()
         async with self.transaction():
             cur = await self.conn.execute(
                 "INSERT INTO downloads(peer, remote_id, remote_path, size, local_path, state, created_at, "
-                "updated_at) VALUES(?,?,?,?,?,?,?,?)",
-                (peer, remote_id, remote_path, size, local_path, state, now, now),
+                "updated_at, key, alts) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (peer, remote_id, remote_path, size, local_path, state, now, now, key, alts),
             )
         return cur.lastrowid
 

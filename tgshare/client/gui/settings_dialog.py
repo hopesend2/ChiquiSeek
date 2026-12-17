@@ -61,7 +61,9 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.daily = _spin("Límite diario de Telegram (GB)", cfg.tg_daily_limit_gb, 1, 1000,
                            "Lo que tu cuenta descarga de Telegram para otros")
         self.cache = _spin("Tamaño de la caché (GB)", cfg.cache_max_gb, 1, 1000)
-        for w in (self.up_slots, self.down_slots, self.up_speed, self.down_speed, self.daily, self.cache):
+        self.wish_every = _spin("Repetir la lista de deseos cada (minutos)", cfg.wish_interval_min, 5, 1440)
+        for w in (self.up_slots, self.down_slots, self.up_speed, self.down_speed, self.daily, self.cache,
+                  self.wish_every):
             g.add(w)
         page.add(g)
         self.add(page)
@@ -100,7 +102,7 @@ class SettingsDialog(Adw.PreferencesWindow):
             peer_port=int(self.port.get_value()), upnp=self.upnp.get_active(), hub_url=self.hub.get_text().strip(),
             max_uploads=int(self.up_slots.get_value()), max_downloads=int(self.down_slots.get_value()),
             upload_speed_kbps=int(self.up_speed.get_value()), download_speed_kbps=int(self.down_speed.get_value()),
-            tg_daily_limit_gb=int(self.daily.get_value()), cache_max_gb=int(self.cache.get_value()))
+            tg_daily_limit_gb=int(self.daily.get_value()), cache_max_gb=int(self.cache.get_value()), wish_interval_min=int(self.wish_every.get_value()))
         if new != self.ctx.app.cfg:
             self.ctx.run(self.ctx.app.apply_settings(new),
                          lambda restart: self.ctx.toast("Guardado. Reinicia tgshare para aplicar el puerto, "

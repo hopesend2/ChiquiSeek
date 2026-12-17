@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -40,8 +41,11 @@ class IgnoredUser(Exception):
     pass
 
 
+SWITCHABLE = ("not_shared", "gone", "ignored", "too_big")  # «este peer no puede darme el archivo»
+
+
 class _Outcome:
-    DONE, FAILED, QUEUED, RETRY = "done", "failed", "queued", "retry"
+    DONE, FAILED, QUEUED, RETRY, SWITCH = "done", "failed", "queued", "retry", "switch"
 
 
 class DownloadManager:
@@ -85,10 +89,18 @@ class DownloadManager:
             task.add_done_callback(lambda t, d=did: self._tasks.get(d) is t and self._tasks.pop(d, None))
 
     # ───────────── API ─────────────
-    async def enqueue(self, peer: str, item: dict[str, Any]) -> int:
-        """Pone en cola un archivo del listado de `peer` (item = {id, path, size…}); devuelve downloads.id."""
-        if peer.lower() in await self.db.list_ignored():
+    async def enqueue(self, peer: str, item: dict[str, Any],
+                      alts: list[tuple[str, int]] | None = None) -> int:
+        """Pone en cola un archivo del listado de `peer` (item = {id, path, size…}); devuelve downloads.id.
+
+        `alts` = otras fuentes del MISMO archivo (misma `key`): [(usuario, id remoto)]. Si `peer` no responde,
+        lo niega o no tiene el archivo, se prueba con la siguiente conservando lo ya descargado.
+        """
+        ignored = await self.db.list_ignored()
+        if peer.lower() in ignored:
             raise IgnoredUser(peer)
+        alts = [(u, i) for u, i in dict.fromkeys(alts or [])
+                if u.lower() not in ignored and u.lower() != peer.lower()]
         existing = await self.db.find_active_download(peer, item["id"])
         if existing is not None:
             return existing["id"]
@@ -96,7 +108,8 @@ class DownloadManager:
         if not parts:
             raise ValueError("ruta remota vacía")
         local = await self._unique(confine(self.dir, *parts))  # nunca fuera de la carpeta de descargas
-        did = await self.db.add_download(peer, item["id"], item["path"], item["size"], str(local))
+        did = await self.db.add_download(peer, item["id"], item["path"], item["size"], str(local),
+                                         key=item.get("key"), alts=json.dumps(alts) if alts else None)
         self._spawn(did)
         return did
 
@@ -161,13 +174,22 @@ class DownloadManager:
 
     # ───────────── bucle de una descarga ─────────────
     async def _run(self, did: int) -> None:
-        failures = 0
+        failures = switches = 0
         while True:
             await self._set(did, state="queued_local")
             async with self.sem:  # el hueco local solo se ocupa mientras se conecta o transfiere
                 outcome, detail = await self._attempt(did)
             if outcome in (_Outcome.DONE, _Outcome.FAILED):
                 return
+            if outcome == _Outcome.SWITCH:
+                switches += 1
+                if switches <= len(await self._alts(did)):  # aún quedan fuentes sin probar en esta vuelta
+                    if await self._rotate(did):
+                        continue
+                switches = 0  # dio la vuelta a todas: espera como un fallo normal
+                outcome, detail = _Outcome.RETRY, "ninguna fuente disponible"
+            else:
+                switches = 0
             if outcome == _Outcome.QUEUED:  # el peer no tiene hueco: reintentar todo el flujo más tarde
                 failures = 0
                 await self._set(did, state="queued_remote", error=None)
@@ -181,6 +203,22 @@ class DownloadManager:
             await self._set(did, state="queued_remote", error=str(detail))
             await asyncio.sleep(self.retry_delay)
 
+    async def _alts(self, did: int) -> list[list]:
+        row = await self.db.get_download(did)
+        return json.loads(row["alts"]) if row and row["alts"] else []
+
+    async def _rotate(self, did: int) -> bool:
+        """Pasa a la siguiente fuente (la actual va al final de la cola). False si no hay otra."""
+        alts = await self._alts(did)
+        row = await self.db.get_download(did)
+        if not alts:
+            return False
+        (peer, rid), rest = alts[0], alts[1:]
+        rotated = json.dumps([*rest, [row["peer"], row["remote_id"]]])
+        await self.db.update_download(did, peer=peer, remote_id=rid, alts=rotated, error=None)
+        log.info("descarga %s: cambio de fuente %s → %s", did, row["peer"], peer)
+        return True
+
     async def _fail(self, did: int, error: str) -> tuple[str, Any]:
         await self._set(did, state="failed", error=error)
         return _Outcome.FAILED, error
@@ -191,9 +229,9 @@ class DownloadManager:
         try:
             conn = await self._connect(row["peer"])
         except PeerOffline:
-            return _Outcome.RETRY, "usuario desconectado"
+            return (_Outcome.SWITCH if row["alts"] else _Outcome.RETRY), "usuario desconectado"
         except (ConnectFailed, OSError, TimeoutError, ConnectionError) as e:
-            return _Outcome.RETRY, f"sin conexión con el peer ({e})"
+            return (_Outcome.SWITCH if row["alts"] else _Outcome.RETRY), f"sin conexión con el peer ({e})"
         try:
             return await self._talk(did, row, conn)
         except (ConnectionError, OSError, TimeoutError, asyncio.IncompleteReadError, FrameTooLarge) as e:
@@ -213,6 +251,8 @@ class DownloadManager:
         except (P.ProtocolError, ValueError):
             return await self._fail(did, "respuesta inválida del peer")
         if isinstance(msg, P.Denied):
+            if row["alts"] and msg.reason in SWITCHABLE:
+                return _Outcome.SWITCH, msg.reason
             return await self._fail(did, msg.reason)
         if isinstance(msg, P.Queued):
             return _Outcome.QUEUED, msg.pos

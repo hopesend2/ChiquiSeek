@@ -21,7 +21,19 @@ from websockets.exceptions import ConnectionClosed, InvalidURI, WebSocketExcepti
 from ...common import protocol as P
 from ...common.protocol import Message, ProtocolError
 from ..db import Database
-from ..events import BrowseResult, EventBus, HubError, HubStatus, SearchResults, SharesChanged
+from ..events import (
+    BrowseResult,
+    EventBus,
+    HubError,
+    HubStatus,
+    PmReceived,
+    RoomListEvent,
+    RoomMessage,
+    RoomPresenceEvent,
+    RoomUsersEvent,
+    SearchResults,
+    SharesChanged,
+)
 from ..shares.tree import ShareTree
 
 log = logging.getLogger(__name__)
@@ -103,6 +115,7 @@ class HubClient:
         self._status_task: asyncio.Task | None = None
         self._searches: dict[str, float] = {}
         self._browses: dict[str, tuple[str, float]] = {}
+        self.rooms: dict[str, str] = {}  # clave -> nombre visible; se reentra tras una reconexión
         self._handlers: dict[type[Message], list[Callable[[Message], Awaitable[None] | None]]] = {}
         self._unsub = self.bus.subscribe(SharesChanged, self._on_shares_changed)
 
@@ -157,6 +170,24 @@ class HubClient:
         self._browses[tok] = (user.lower(), self._clock() + TOKEN_TTL)
         await self.send(P.Browse(tok, user))
         return tok
+
+    # ───────────── chat (Fase 9) ─────────────
+    async def send_pm(self, to: str, text: str) -> None:
+        await self.send(P.Pm(to, text))
+
+    async def join(self, room: str) -> None:
+        self.rooms[room.lower()] = room
+        await self.send(P.Join(room))
+
+    async def leave(self, room: str) -> None:
+        self.rooms.pop(room.lower(), None)
+        await self.send(P.Leave(room))
+
+    async def say(self, room: str, text: str) -> None:
+        await self.send(P.Say(room, text))
+
+    async def list_rooms(self) -> None:
+        await self.send(P.ListRooms())
 
     async def send_status(self) -> None:
         t = await self.tree.totals()
@@ -213,6 +244,8 @@ class HubClient:
             keepalive = asyncio.create_task(self._keepalive(ws))
             try:
                 await self.send_status()
+                for room in list(self.rooms.values()):
+                    await ws.send(json.dumps(P.Join(room).to_dict()))
                 await self._receive(ws)
             finally:
                 keepalive.cancel()
@@ -253,6 +286,18 @@ class HubClient:
                 await self._on_browse_data(msg)
             case P.Error():
                 self.bus.emit(HubError(msg.reason, msg.ref_t))
+            case P.PmIn():
+                if msg.from_.lower() not in await self.db.list_ignored():
+                    self.bus.emit(PmReceived(msg.from_, msg.text))
+            case P.RoomIn():
+                if msg.from_.lower() not in await self.db.list_ignored():
+                    self.bus.emit(RoomMessage(msg.room, msg.from_, msg.text))
+            case P.RoomUsers():
+                self.bus.emit(RoomUsersEvent(msg.room, msg.users))
+            case P.RoomPresence():
+                self.bus.emit(RoomPresenceEvent(msg.room, msg.user, msg.joined))
+            case P.RoomList():
+                self.bus.emit(RoomListEvent(msg.rooms))
         for h in self._handlers.get(type(msg), ()):
             res = h(msg)
             if asyncio.iscoroutine(res):
