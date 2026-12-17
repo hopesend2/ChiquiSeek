@@ -66,6 +66,7 @@ explorar y descargar** esos archivos igual que en Soulseek.
 | D7 | **Clave de archivo = `tg-d<document.id>` / `tg-p<photo.id>`.** | El id de documento de Telegram se mantiene al reenviar el archivo → mismo archivo en varios chats o usuarios = misma clave (deduplicación y, más adelante, descarga desde varias fuentes). |
 | D8 | **SQLite (aiosqlite) + FTS5** con `tokenize='unicode61 remove_diacritics 2'`. | Búsqueda rápida que ignora acentos y mayúsculas, sin servidor de base de datos. |
 | D9 | **Hub en Python con `websockets`** (JSON sobre WSS) y TLS terminado en Caddy. | Mismo lenguaje que el cliente, comparten `protocol.py`. |
+| D10 | **Dos redes que conviven** *(decisión del usuario, 2026-12-17)*: la red privada tgshare (hub propio, cifrada, D1) **y la red pública Soulseek** (servidor `server.slsknet.org:2416`, como Nicotine+), vía la librería **aioslsk** (GPL-3.0). Cada una se activa por separado. Lo compartido (carpetas locales **y** los canales/grupos de Telegram elegidos) se publica en las dos. | El usuario quiere que «vaya solo» como Nicotine+ sin montar servidor. Aceptado por el usuario: en Soulseek lo compartido es **público** para cualquiera, las transferencias **no van cifradas** ni hay huellas (Fase 10 solo aplica a la red tgshare), y tgshare pasa a ser **GPL-3.0-or-later**. |
 
 ---
 
@@ -134,6 +135,11 @@ tgshare/
         live_sync.py         # mensajes nuevos / borrados en vivo
         tree.py              # construir el árbol virtual (Compartidos / Explorar)
         export.py            # exportar lista CSV/JSON
+      slsk/                  # Fase 11: red Soulseek (aioslsk)
+        shares.py            # DbSharesManager: compartidos de Soulseek desde nuestra BD (local + Telegram)
+        transfers.py         # TgTransferManager: baja de Telegram a disco antes de subir
+        mapping.py           # funciones puras: resultados/listados/estados de aioslsk -> nuestros eventos
+        net.py               # SlskNet: arranque, login, búsqueda, explorar, descargas, chat
       net/
         hub_client.py        # conexión WSS al hub, reconexión, despacho de mensajes
         peer_listener.py     # servidor TCP de entrada para peers
@@ -689,6 +695,204 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
   **Límite honesto:** la protección empieza *después* del primer contacto; si el hub miente justo la primera vez que
   habláis, se fijaría la clave falsa (comparar huellas lo detecta). Tampoco protege si pierdes `identity.key`.
 
+### Fase 11 — Red Soulseek (pedida por el usuario el 2026-12-17; ver D10)
+
+**Objetivo:** como Nicotine+: el usuario pone nombre y contraseña de Soulseek y ya busca, explora, descarga y
+comparte en la red Soulseek, **sin servidor propio**. Comparte sus carpetas locales **y** los canales/grupos de
+Telegram que eligió. La red tgshare (hub) sigue igual y puede usarse a la vez.
+
+**Plan escrito por Opus para que lo implemente Sonnet.** Antes de cada tarea, leer el código de aioslsk instalado
+(`.venv/Lib/site-packages/aioslsk/`): las firmas citadas abajo se comprobaron en **aioslsk 1.7.3**; si algo no
+cuadra, mandan el código de la librería y este plan (corregir aquí y anotarlo en el registro de cambios).
+Documentación: <https://aioslsk.readthedocs.io>, protocolo: <https://nicotine-plus.org/doc/SLSKPROTOCOL.html>.
+
+**Hechos de aioslsk 1.7.3 ya comprobados (no hace falta redescubrirlos):**
+- `SoulSeekClient(settings, shares_cache=None, transfer_cache=None, executor_factory=None, event_bus=None)`;
+  `await client.start()`, `await client.login()`, `await client.stop()`. Los gestores se crean con métodos
+  sobrescribibles: `create_shares_manager(...)` y `create_transfer_manager(cache)` (`client.py` ≈ línea 319 y 331).
+- `Settings` (pydantic): `credentials.username/password`, `network.server.hostname/port`
+  (por defecto `server.slsknet.org:2416`), `network.listening.port` (por defecto 60000) y `obfuscated_port`,
+  `network.peer.obfuscate`, `network.upnp.enabled`, `network.limits.upload_speed_kbps/download_speed_kbps`,
+  `transfers.limits.upload_slots`, `searches.receive.max_results` (100), `shares.download` (carpeta de descargas).
+- El servidor manda «frases excluidas» y `SharesManager.query(...)` ya las filtra (`search/manager.py`
+  `_on_excluded_search_phrases`). **No** reimplementarlo: llamar a `super().query`.
+- `SharesManager` guarda todo en memoria: `_shared_directories` (lista de `SharedDirectory`, cada uno con
+  `items: set[SharedItem]`) y un `_term_map` para buscar (`rebuild_term_map()`). Ruta remota de un archivo:
+  `@@<alias>\<subdir>\<filename>` (`SharedItem.get_remote_path`).
+- **Subidas:** al llegar la petición de un peer (`_on_peer_transfer_queue` → `_add_upload`) se llama a
+  `await shares.get_shared_item(remote_path, username)` (la base comprueba que exista en disco),
+  `transfer.local_path = item.get_absolute_path()` y `transfer.filesize = await shares.get_filesize(item)`.
+  El archivo se abre más tarde en `TransferManager._upload_file(transfer, connection)` con
+  `aiofiles.open(local_path, 'rb')` + `seek(transfer.bytes_transfered)` y se envía con
+  `connection.send_file(handle, transfer._transfer_progress_callback)`. **`send_file` solo llama a
+  `await handle.read(n)` hasta recibir `b""`**, así que acepta cualquier objeto con ese método. **Consecuencia:**
+  los archivos de Telegram no se bajan dentro de `get_shared_item` (el peer esperaría la respuesta) sino que se
+  **suben a la vez que se bajan de Telegram**, por trozos, en `_upload_file` (tarea 11.3).
+- Búsqueda: `await client.searches.search(query) -> SearchRequest` (tiene `ticket`); los resultados llegan como
+  `SearchResultEvent(query, result)`. Explorar: `UserSharesReplyEvent(user, directories, locked_directories, …)`;
+  carpeta: `UserDirectoryEvent`. Transferencias: `await client.transfers.download(username, filename)`,
+  `abort(transfer)`, `queue(transfer)`, `remove(transfer)`; eventos `TransferAddedEvent`, `TransferRemovedEvent`,
+  `TransferProgressEvent(updates=[(transfer, prev, cur), …])`. Chat: `PrivateMessageEvent`, `RoomMessageEvent`,
+  `RoomJoinedEvent`, `RoomLeftEvent`, `RoomListEvent`. Estado: `SessionInitializedEvent`, `SessionDestroyedEvent`,
+  `KickedEvent`, `ConnectionStateChangedEvent`. Los comandos (enviar PM, entrar en sala, pedir listado de un
+  usuario…) están en `aioslsk/commands.py` y se ejecutan con `await client.execute(Comando(...))`: comprobar
+  allí los nombres exactos.
+- Persistencia de descargas: `aioslsk/transfer/cache.py` (`TransferShelveCache(data_dir)`).
+- Dependencias que arrastra: `aiofiles`, `async-upnp-client <0.50` (ya tenemos 0.49.2), `multidict`, `mutagen`,
+  `pydantic>=2.12`, `pydantic-settings`, `types-aiofiles`. Python ≥ 3.11, < 3.16.
+- `CLIENT_VERSION = 175`, `MINOR_VERSION = 1` (`client.py`); `client.login(minor_version=…)` permite cambiarlo.
+
+- [ ] **11.0 Licencia y dependencia.** `LICENSE` con el texto completo de la GPL-3.0; `pyproject.toml`:
+  `license = "GPL-3.0-or-later"` y dependencia `aioslsk>=1.7.3,<1.8` (fijada porque 11.3 copia un método interno); `pip install -e .[dev,gui,hub]` y comprobar
+  que los 480 tests siguen pasando. Añadir aioslsk y sus dependencias al venv de MSYS2 (`E:\tmp\gtkvenv`), a
+  `packaging/windows/tgshare.spec` (si PyInstaller no las encuentra solas: `hiddenimports` de `aioslsk`,
+  `pydantic`, `mutagen`, `aiofiles`) y a la lista de pip de `packaging/linux/io.github.tgshare.yaml`.
+  **Aceptación:** `python -c "import aioslsk"` en los dos venvs; tests verdes.
+
+- [ ] **11.1 Configuración.** En `Config`: `slsk_enabled: bool = False`, `slsk_username: str = ""`,
+  `slsk_port: int = 0` (0 = elegir uno libre al arrancar **y guardarlo**, porque Soulseek anuncia el puerto al
+  servidor; no reutilizar `peer_port`), `slsk_server: str = "server.slsknet.org:2416"` (solo en `config.toml`, no en
+  la GUI). La contraseña **no** se guarda (igual que la de tgshare: se pide al arrancar). Comprobar que
+  `common/logfilter.py` oculta la contraseña de Soulseek en los logs y que el logger `aioslsk` no baja de INFO
+  aunque se pida DEBUG (igual que se hizo con websockets/telethon; aioslsk puede volcar el mensaje de login).
+  **Aceptación:** test de ida y vuelta de la config y test de que `password` no aparece en el log.
+
+- [ ] **11.2 `slsk/shares.py` — `DbSharesManager(SharesManager)`.** Los compartidos de Soulseek salen de **nuestra
+  BD**, no de escanear el disco (una sola fuente de verdad; así respeta `chats.types`, chats protegidos y borrados):
+  - `async rebuild()`: `items = await tree.items()` (las mismas rutas que «Explorar») → un `SharedDirectory` por
+    carpeta de primer nivel (alias = primer componente de `item["path"]`, saneado: sin `\`, sin `@@`, único; si dos
+    coinciden, sufijo ` (2)`). Para cada archivo, `subdir` = resto de la ruta con `\`, `filename` = nombre (cambiar
+    `\` por `_`). Archivos locales → `SharedItem` normal con la ruta real (`files.path`; ver `db.get_file`).
+    Telegram → subclase `TgSharedItem(SharedItem)` con `file_id`, `key` y `size`; su `get_absolute_path()`
+    devuelve una ruta virtual `tg://<file_id>` (no existe en disco; solo sirve para que `_add_upload` rellene
+    `transfer.local_path` y la tarea 11.3 sepa que es de Telegram). Después `rebuild_term_map()` y
+    `await report_shares()`. *(Comprobado en 1.7.3: fuera de `_upload_file`, aioslsk solo toca `local_path` de
+    **descargas** —`state._remove_local_file` sale si no es descarga—, así que `tg://` es seguro; como
+    `TransferShelveCache` guarda las subidas con esa ruta, tras reiniciar siguen funcionando.)*
+  - Sobrescribir: `load_from_settings`, `scan`, `read_cache`, `write_cache` (no escanean nada: `scan` = `rebuild`);
+    `get_shared_item` (para `TgSharedItem` **no** comprobar que exista en disco); `get_filesize` (para
+    `TgSharedItem` devolver `size` de la BD); `query` (descartar si `username` está en `db.list_ignored()`; luego
+    `super().query`).
+  - Reconstruir al recibir `SharesChanged` con un retardo de 2 s que agrupe ráfagas (el indexado emite muchos).
+  - Memoria: aioslsk guarda los items en memoria; medir con 200 000 archivos (reutilizar
+    `tests/load/local_scale.py`) y anotar aquí el resultado.
+  - **Aceptación (tests sin red):** con `FakeTelegramSource` + una carpeta local: `query("tema")` devuelve los dos
+    tipos con rutas `@@alias\…`; frases excluidas filtran; un tipo desmarcado en `chats.types` no aparece; un chat
+    dejado de compartir desaparece tras `SharesChanged`; `get_shared_item` de un archivo de Telegram no falla
+    aunque no esté en disco y `get_filesize` da el tamaño de la BD; `create_shares_reply(...)` lista ambos.
+
+- [ ] **11.3 `slsk/transfers.py` — subir archivos de Telegram mientras se bajan («poco a poco»).**
+  *(Idea del usuario: Telegram entrega los archivos por trozos, así que se van reenviando al que descarga según
+  llegan, sin esperar a tener el archivo entero. Es lo mismo que ya hace la red tgshare, D4.)*
+  - Adaptador `StreamReaderFile(streamer, row, offset)` con un único método `async read(n) -> bytes`: por dentro
+    consume `Streamer.read(row, offset)` (generador asíncrono que ya resuelve caché → Telegram, el alineado de
+    offsets de MTProto y la escritura en caché cuando `offset == 0`), guarda en un búfer lo que sobra de cada
+    trozo y devuelve como mucho `n` bytes; `b""` al terminar. `aclose()` cierra el generador (usarlo con
+    `contextlib.aclosing` / `try…finally`, nota (a) de la Fase 3).
+  - `TgTransferManager(TransferManager)` sobrescribe `_upload_file(transfer, connection)`: si
+    `transfer.local_path` empieza por `tg://`, hace lo mismo que el original pero, en lugar de
+    `aiofiles.open(...)` + `seek(transfer.bytes_transfered)`, crea `StreamReaderFile(streamer, row,
+    transfer.bytes_transfered)` (con `row = await db.get_file(file_id)`) y se lo pasa a `connection.send_file`. Si no
+    empieza por `tg://`, llamar a `super()._upload_file`. **Hay que copiar el cuerpo del original** (GPL, compatible)
+    porque el `open` está en medio de su manejo de errores: copiarlo tal cual, cambiar solo esas dos líneas y
+    traducir los errores nuevos: `FileGone` → `FailReason.FILE_NOT_SHARED` (el streamer ya marca el archivo como
+    borrado y emite `SharesChanged`); `TelegramUnavailable` / `FloodWait` → `FailReason.FILE_READ_ERROR`.
+    Fijar la dependencia a `aioslsk>=1.7.3,<1.8` y añadir un test que compare el hash de
+    `inspect.getsource(TransferManager._upload_file)` con el de 1.7.3: si alguien actualiza aioslsk, el test avisa
+    de que hay que revisar la copia.
+  - Reanudación: si el que descarga ya tenía una parte, aioslsk recibe su offset en `transfer.bytes_transfered`;
+    el streamer empieza ahí (offset > 0 = solo streaming, sin caché). Archivos populares que ya están en
+    `FileCache` salen del disco sin gastar Telegram.
+  - Límite diario de Telegram: los bytes se cuentan con `streamer.on_telegram_bytes`
+    (`UploadManager._count_bytes`, compartido con la red tgshare). Comprobarlo **antes** de empezar (si ya se superó,
+    fallar sin abrir nada) y también por trozo dentro del adaptador (al superarse a mitad, cortar con error). En
+    ambos casos emitir `DailyLimitReached`.
+  - Velocidad: el que descarga recibe al ritmo que llega de Telegram (más el límite de subida de aioslsk). Si
+    Telegram se para más de `TRANSFER_TIMEOUT` de aioslsk, la subida falla y el otro la reintentará: aceptado.
+  - Huecos: `transfers.limits.upload_slots = cfg.max_uploads`; son **independientes** de los de la red tgshare
+    (documentarlo en Ajustes).
+  - **Aceptación (sin red):** con `FakeTelegramSource` y una conexión falsa cuyo `send_data` guarda los bytes:
+    (1) el primer byte se envía **antes** de que Telegram haya entregado el archivo entero (el fake entrega por
+    trozos y espera entre trozos); (2) bytes y sha256 idénticos al original; (3) con `bytes_transfered = 1 MB + 7`
+    se envía solo el resto y coincide; (4) segunda subida del mismo archivo sale de la caché sin pedir a Telegram;
+    (5) límite diario superado a mitad → fallo + `DailyLimitReached`; (6) `FileGone` → `FILE_NOT_SHARED`;
+    (7) un archivo local sigue usando el camino original; (8) test del hash de `_upload_file`.
+
+- [ ] **11.4 `slsk/mapping.py` y `slsk/net.py` — `SlskNet`.**
+  - `mapping.py` (funciones puras, fáciles de probar):
+    - Resultado → item: `{"net": "slsk", "id": <ruta remota tal cual>, "path": <ruta con "/">, "size",
+      "kind": <por extensión>, "dur": <atributo duración (id 1) o None>, "key": ""}`. Los resultados
+      «bloqueados» (locked) se descartan.
+    - Listado (`DirectoryData`) → la misma lista de items para «Explorar».
+    - Estado de `Transfer` → nuestros estados: QUEUED→`queued`, INITIALIZING→`connecting`,
+      DOWNLOADING/UPLOADING→`transferring`, COMPLETE→`done`, FAILED/INCOMPLETE→`failed`, ABORTED→`cancelled`,
+      PAUSED→`paused`. Comprobar los nombres en `aioslsk/transfer/state.py`.
+  - `SlskNet(paths, cfg, db, tree, bus, streamer, uploads)`: `start(username, password)` crea `Settings` y una
+    subclase de `SoulSeekClient` que usa `DbSharesManager` y `TgTransferManager`, con `TransferShelveCache` en
+    `<data_dir>/slsk/`, `shares.download = download_dir`, puerto `cfg.slsk_port`, UPnP = `cfg.upnp`,
+    `peer.obfuscate = False`; `start()` + `login()`. Si el login falla, lanzar nuestro `LoginRejected(reason)`
+    (motivos en `aioslsk/exceptions.py` y `protocol/primitives.py`). **En Soulseek el primer login con un nombre
+    libre crea la cuenta**: el asistente debe decirlo. Reconexión automática: `network.server.reconnect.auto = True`.
+  - Puente de eventos aioslsk → nuestro `EventBus`: `SearchResults(tok=f"slsk:{ticket}", user, items, slots, queue)`,
+    `BrowseResult(tok=f"slsk:b:{user}", …)`, `TransferUpdate` (id = `SLSK_ID_BASE + n`, con
+    `SLSK_ID_BASE = 1_000_000_000` para no chocar con `downloads.id`; guardar `n -> Transfer`), `PmReceived`,
+    `RoomMessage`, `RoomUsersEvent`, `RoomPresenceEvent`, `RoomListEvent`, y uno nuevo `SlskStatus(connected,
+    user, reason)`.
+  - **Campo `net`:** añadir `net: str = "tgshare"` al final de `SearchResults`, `BrowseResult`, `TransferUpdate`,
+    `PmReceived`, `RoomMessage`, `RoomUsersEvent`, `RoomPresenceEvent` y `RoomListEvent` (el nombre «ana» de
+    Soulseek y «ana» de tgshare son personas distintas). Las descargas de Soulseek las gestiona aioslsk (no nuestro
+    `DownloadManager`); comprobar que su ruta de destino queda dentro de `download_dir` (si no, sobrescribir
+    `calculate_download_path` con `names.confine`/`safe_filename`).
+  - Métodos: `search(q) -> tok`, `browse(user) -> tok`, `download(user, item) -> id`, `pause/resume/cancel(id)`,
+    `send_pm`, `join_room`, `leave_room`, `say`, `list_rooms`, `stop()`.
+  - **Aceptación (sin red):** tests de `mapping.py`; `SlskNet` con un `SoulSeekClient` falso inyectado (fábrica en
+    el constructor) comprueba el puente de eventos y los ids. **Prueba de integración opcional:** el repositorio
+    de aioslsk (GPL, compatible) trae un servidor Soulseek falso en `tests/e2e/` (no viene en el wheel): si es
+    fácil, copiarlo a `tests/slsk_mock/` con su licencia y probar login + búsqueda + descarga entre dos clientes en
+    proceso; si no, dejarlo anotado.
+
+- [ ] **11.5 Integración en `core.App`.** `self.slsk: SlskNet | None`; `connect_slsk(username, password)` /
+  `disconnect_slsk()`; `stop()` lo cierra. Rutas por red:
+  - `search(q)` pasa a devolver **`list[str]`** (un tok por cada red conectada); ajustar `search_tab`, la lista de
+    deseos (`run_wishes`: guardar cada tok; en Soulseek no buscar más de 1 vez cada 10 s y respetar
+    `wish_interval_min`) y los tests que usan `search`.
+  - `browse(user, net="tgshare")`, `send_pm/join_room/leave_room/say(…, net="tgshare")`.
+  - `download(user, item, alts)`: si `item.get("net") == "slsk"` → `self.slsk.download`; `pause/resume/cancel(did)`:
+    `did >= SLSK_ID_BASE` → Soulseek.
+  - `status()` añade `"slsk": bool`; `apply_settings` pide reinicio si cambian `slsk_port` o `slsk_enabled`.
+  - Se puede usar una red sin la otra (sin hub y solo Soulseek debe funcionar: hoy `connect_hub` crea
+    `DownloadManager`; no depender de él para Soulseek).
+  - **Aceptación:** `tests/test_core.py` con `SlskNet` falso: buscar devuelve toks de las dos redes; descargar un
+    item `slsk` va a Soulseek y uno normal al hub; sin hub, Soulseek funciona.
+
+- [ ] **11.6 GUI.**
+  - Asistente: el paso de la red pasa a tener dos interruptores: «Red privada tgshare (hub)» y «Red Soulseek» (con
+    usuario y contraseña). Al activar Soulseek, aviso que hay que aceptar una vez (guardar en `meta`):
+    *«Todo lo que compartas —también los canales y grupos de Telegram que elijas— lo podrá ver y descargar
+    cualquier usuario de Soulseek. Las transferencias en Soulseek no van cifradas. Si el nombre está libre, se crea
+    la cuenta automáticamente.»*
+  - Cabecera: tercera píldora «Soulseek» (`StatusPill`). Ajustes: página «Soulseek» (activar, usuario, puerto,
+    nota de que sus huecos de subida son aparte).
+  - Columna o etiqueta «Red» en Buscar, Transferencias y Explorar; en Explorar y Chat, elegir la red al escribir un
+    usuario o sala; las conversaciones del modelo de chat se indexan por `(net, nombre)`.
+  - `tests/gui_smoke.py` con `SlskNet` falso: la píldora cambia, un resultado `slsk` aparece con su red y descargarlo
+    llama a la red correcta. Capturas nuevas en `docs/ui/` y actualizar `docs/UI_WINDOWS.md`.
+
+- [ ] **11.7 Seguridad, documentación y prueba real.**
+  - Sección 9: añadir y revisar «nada de Telegram (teléfono, id, @usuario, ids de chat) sale por Soulseek»:
+    ampliar `tests/test_security.py` para espiar lo que `DbSharesManager` publica (rutas, alias, listados) y lo que
+    se manda en el login de Soulseek.
+  - README: modo Soulseek, que es público y sin cifrar, licencia GPL, y el riesgo 6.
+  - Versión de cliente: el protocolo pide que cada cliente use su propia versión menor (lo dice Soulseek.NET).
+    Por ahora se usa la de aioslsk; **tarea manual del usuario:** pedir una propia al administrador de Soulseek y
+    ponerla en `login(minor_version=…)`.
+  - **Prueba manual con la red real** (marcador `slsk`, excluido por defecto como `telegram`): cuenta de prueba,
+    buscar algo común y descargar un archivo pequeño; desde otro PC o con Nicotine+, explorar al usuario de
+    tgshare, ver la carpeta de Telegram y descargar un archivo de ella (que se baje de Telegram y llegue entero).
+    Anotar el resultado aquí.
+  - Reconstruir el instalador de Windows (`packaging\windows\build.ps1`) y comprobar que arranca e inicia sesión en
+    Soulseek.
+
 ---
 
 ## 9. Lista de comprobación de seguridad y privacidad
@@ -719,6 +923,11 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
    archivos por usuario (listado en varias partes; si hay más se avisa en pantalla) y una sala admite 1000 usuarios.
    Repartir búsquedas a todos los conectados vale para cientos o pocos miles de usuarios. Si se
    supera, hará falta otra arquitectura (supernodos o un índice distribuido): revisar con Opus.
+6. **Red Soulseek (Fase 11):** lo compartido allí, **incluidos los canales y grupos de Telegram**, es público para
+   cualquier usuario de Soulseek y viaja **sin cifrar**. La demanda de una red pública gasta más cuota de Telegram
+   (límite diario y cuenta secundaria muy recomendados). El servidor de Soulseek no es nuestro: su administrador
+   puede bloquear la cuenta o el cliente. Compartir contenido con derechos de autor sigue siendo responsabilidad de
+   cada usuario.
 
 ## 11. Convenciones
 - `asyncio` en todo; nada bloqueante en el loop (disco pesado o hash → `asyncio.to_thread`).
@@ -762,3 +971,11 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 - 2026-12-17 — **Tarea 10.4: identidad por usuario.** `client/identity.py` (Ed25519), `client/net/peer_auth.py` (firma/verificación con el `binding` del canal, TOFU en `peer_keys`, BD v3), mensaje `auth` y campos `id`/`sig` en `hello`; el listener verifica antes de gastar el token y el conector verifica al aceptador; descargas fallan con «posible suplantación» y la GUI muestra aviso + huellas en Ajustes → Usuarios. 473 tests (9 nuevos, incluido extremo a extremo con cambio de clave) y `ruff` limpio. Sigue sin proteger el primer contacto (comparar huellas) ni la pérdida de `identity.key`. Hace falta que los dos extremos tengan esta versión.
 - 2026-12-17 — **Pruebas a escala** (Windows 11, SSD, hub y clientes en el mismo proceso, cifras pesimistas). **Carpeta local, 50 000 archivos:** 1.er indexado 13 s, reindexado sin cambios 4 s, con 1 % de cambios 8 s, búsqueda FTS 2 ms (p95 6 ms), árbol 0,1 s, listado de «Explorar» 1,6 MiB (cabe), BD 31 MiB, pico 184 MiB. **200 000 archivos:** 72 s / 18 s / 29 s, búsqueda 9 ms (p95 25 ms), árbol 0,6 s, BD 123 MiB, pico 562 MiB. **Hallazgo 1:** a partir de ~125 000 archivos «Explorar» recortaba el listado a la mitad *en silencio* (tope de 4 MB) → ahora `browse_data` lleva `total` y la pestaña avisa «solo se muestran N de M». Sigue sin existir paginación (límite documentado). **Chat, 1000 usuarios entrando a la vez en una sala:** el hub se quedaba **47 s** sin atender (335 000+ avisos de presencia sueltos, N²) y otros 45 s al salir todos → las salas con más de 25 miembros agrupan entradas/salidas en un mensaje `room_delta` cada 0,3 s (en las pequeñas todo sigue instantáneo): ahora **1,8 s** al entrar y **0,2 s** al salir; 40 mensajes a 1000 miembros = 40 000 entregas correctas con latencia mediana 0,26 s. Nuevos: `room_delta`, `BrowseData.total`, tests de ambos, scripts de carga; 478 tests y `ruff` limpio. **Sin probar:** disco de red/HDD lento (el escaneo es lo que más cuesta), varias salas grandes a la vez y chat con clientes reales por WSS.
 - 2026-12-17 — **«Explorar» paginado.** `browse_data`/`browse_data_in` llevan `part`/`parts` (≤ 8 partes de ≤ 4 MB; por defecto 0/1, compatible con lo anterior); el hub acepta las partes **en orden** y gasta el token con la última; el cliente las acumula (`_browse_acc`) y emite un único `BrowseResult`. `pack_listing_parts` reparte los items sin perder ninguno hasta 500 000 (medido: 200 000 → 2 partes, 0,5 s para empaquetar y 1,6 s para recibir; 700 000 → se envían 500 000 y se avisa del recorte). 480 tests y `ruff` limpio; smoke de la GUI 9/9.
+- 2026-12-17 — **Empaquetado de Windows reconstruido tras las fases 10 y 10.4** (`dist\tgshare-0.1.0-win64.zip` 62 MB, `tgshare-setup-0.1.0.exe` 47 MB): incluye `cryptography` 51.0.1; el ejecutable arranca con `PATH` solo de System32, crea `identity.key` y la BD v3 (es decir, el cifrado y la identidad funcionan dentro del paquete). El Flatpak sigue **sin probar** (no hay Linux aquí; el manifiesto ya instala `cryptography`).
+- 2026-12-17 — **Decisión del usuario: red Soulseek además del hub** (D10, Fase 11 y riesgo 6). Las dos redes
+  conviven; el usuario acepta que lo compartido en Soulseek (también Telegram) sea público y sin cifrar, y que
+  tgshare pase a GPL-3.0. Se usará **aioslsk 1.7.3** (revisado su código: permite meter nuestro propio gestor de
+  compartidos y de transferencias, y ya filtra las frases excluidas del servidor). Fase escrita por Opus con
+  detalle para que la implemente Sonnet; **sin código todavía**. A propuesta del usuario, los archivos de Telegram se
+  suben a Soulseek **a la vez que se bajan** de Telegram, por trozos (11.3: adaptador sobre `Streamer` en lugar de
+  bajar el archivo entero antes).
