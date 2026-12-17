@@ -94,3 +94,56 @@ def test_unavailable_exit_code(tmp_path, capsys):
 def test_parser_requires_command(tmp_path):
     with pytest.raises(SystemExit):
         run(tmp_path)
+
+
+# ───────────── Fase 2: index / tree / find / export ─────────────
+
+def indexed_env(tmp_path):
+    from tgshare.client.telegram.fake_source import make_file
+
+    with_api(tmp_path)
+    files = [
+        make_file(-1001, 1, "audio", name="Artista - Tema.mp3", size=8_597_234, duration=221),
+        make_file(-1001, 2, "document", name="partitura.pdf", size=1_153_434),
+        make_file(-1002, 1, "document", name="dune.epub", size=2000),
+    ]
+    src = FakeTelegramSource(CHATS, files, authorized=True)
+    run(tmp_path, "chats", source=src)
+    run(tmp_path, "share", "-1001", "--alias", "Música")
+    return src
+
+
+def test_index_tree_find_export(tmp_path, capsys):
+    src = indexed_env(tmp_path)
+    capsys.readouterr()
+    assert run(tmp_path, "index", source=src) == 0
+    assert "2 archivos" in capsys.readouterr().out
+
+    assert run(tmp_path, "tree") == 0
+    out = capsys.readouterr().out
+    assert "[Música]" in out and "Artista - Tema.mp3  (8,2 MB)  3:41" in out and "dune" not in out
+    assert "2 archivos, 3 carpetas" in out
+
+    assert run(tmp_path, "find", "artista -live") == 0
+    assert "Música/Audio/Artista - Tema.mp3" in capsys.readouterr().out
+    assert run(tmp_path, "find", "dune") == 0
+    assert "Sin resultados" in capsys.readouterr().out
+
+    dest = tmp_path / "lista.csv"
+    assert run(tmp_path, "export", str(dest)) == 0
+    assert dest.read_text(encoding="utf-8-sig").splitlines()[0] == "path,size,kind,dur"
+
+
+def test_index_errors(tmp_path, capsys):
+    with_api(tmp_path)
+    src = FakeTelegramSource(CHATS, authorized=True)
+    assert run(tmp_path, "index", source=src) == 1  # nada compartido
+    assert "No hay chats compartidos" in capsys.readouterr().err
+    run(tmp_path, "chats", source=src)
+    assert run(tmp_path, "index", "-1001", source=src) == 1  # no compartido
+    assert run(tmp_path, "index", source=FakeTelegramSource(CHATS)) == 1  # sin login
+
+
+def test_tree_empty(tmp_path, capsys):
+    assert run(tmp_path, "tree") == 0
+    assert "No hay archivos" in capsys.readouterr().out

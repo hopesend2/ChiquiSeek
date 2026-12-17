@@ -18,6 +18,7 @@ from .source import (
     BadPassword,
     DeletedCallback,
     FileGone,
+    FloodWait,
     NeedPassword,
     NewFileCallback,
     TelegramUnavailable,
@@ -168,11 +169,16 @@ class TelethonSource:
 
     async def iter_files(self, chat_id: int, kind: str, min_id: int) -> AsyncIterator[TgFile]:
         # reverse=True: del más antiguo al más nuevo, para que last_msg_id avance en orden.
-        # FloodWaitError largo se propaga: lo trata el indexador.
-        async for m in self.client.iter_messages(chat_id, filter=FILTERS[kind], min_id=min_id, reverse=True):
-            f = to_tgfile(m, chat_id)
-            if f is not None:
-                yield f
+        # Las esperas largas (FloodWaitError) se traducen a FloodWait: las trata el indexador.
+        try:
+            async for m in self.client.iter_messages(
+                chat_id, filter=FILTERS[kind], min_id=min_id, reverse=True
+            ):
+                f = to_tgfile(m, chat_id)
+                if f is not None:
+                    yield f
+        except errors.FloodWaitError as e:
+            raise FloodWait(e.seconds) from e
 
     async def open_stream(self, chat_id: int, msg_id: int, offset: int) -> AsyncIterator[bytes]:
         # SIEMPRE volver a pedir el mensaje: la file_reference caduca.

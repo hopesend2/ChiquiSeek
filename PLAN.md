@@ -374,7 +374,8 @@ class TelegramSource(Protocol):
     def on_deleted(self, cb: Callable[[int | None, list[int]], Awaitable[None]]) -> None: ...  # (chat_id o None, msg_ids)
     async def disconnect(self) -> None: ...
 ```
-Excepciones propias en `source.py`: `NeedPassword`, `BadCode`, `BadPassword`, `FileGone`, `TelegramUnavailable`.
+Excepciones propias en `source.py`: `NeedPassword`, `BadCode`, `BadPassword`, `FileGone`, `TelegramUnavailable`,
+`FloodWait(seconds)` (`iter_files` traduce `errors.FloodWaitError` a esta, para que el indexador no dependa de Telethon).
 
 ### 7.2 `TelethonSource`: puntos concretos
 
@@ -453,10 +454,9 @@ def build_fts_query(text: str) -> str | None:
     inc, exc = [], []
     for raw in text.split():
         neg = raw.startswith("-")
-        term = "".join(ch for ch in raw.lstrip("-") if ch.isalnum())
-        if len(term) < 2:
-            continue
-        (exc if neg else inc).append(f'"{term}"*')
+        for term in re.findall(r"[^\W_]+", raw):   # la puntuación separa términos: "tema.mp3" -> tema, mp3
+            if len(term) >= 2:
+                (exc if neg else inc).append(f'"{term}"*')
     if not inc:
         return None                     # FTS5 no admite solo NOT → sin resultados
     q = " AND ".join(inc)
@@ -466,7 +466,7 @@ def build_fts_query(text: str) -> str | None:
 ```
 Consulta: `SELECT f.* FROM files_fts JOIN files f ON f.id = files_fts.rowid JOIN chats c ON c.chat_id=f.chat_id
 WHERE files_fts MATCH ? AND f.deleted=0 AND c.shared=1 AND c.available=1 LIMIT 100`.
-Tests: "cancion" encuentra "Canción_01.mp3"; `"foo` (comilla) no rompe; "-live" solo → nada.
+*(Corregido en Fase 2: la versión original quitaba la puntuación dentro de la palabra, y `tema.mp3` se convertía en `"temamp3"*` y no encontraba nada.)* Tests: "cancion" encuentra "Canción_01.mp3"; `"foo` (comilla) no rompe; "-live" solo → nada.
 
 ### 7.5 Árbol virtual (`shares/tree.py`)
 
@@ -550,14 +550,15 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
   anotada en el registro); `share` en un chat protegido es rechazado.
 
 ### Fase 2 — Índice y lista de compartidos
-- [ ] **2.1** `indexer.py` (7.3) con puntos de control y progreso. *Acepta:* con `FakeTelegramSource` de 10.000
+- [x] **2.1** `indexer.py` (7.3) con puntos de control y progreso. *Acepta:* con `FakeTelegramSource` de 10.000
   archivos, cortar a mitad (cancelar la tarea) y relanzar → mismo número de filas, sin duplicados.
-- [ ] **2.2** FTS5 (5.1) + `search_query.py` (7.4). *Acepta:* tests de 7.4.
-- [ ] **2.3** `live_sync.py`: nuevo archivo en chat compartido → aparece en la búsqueda; borrado → desaparece;
+- [x] **2.2** FTS5 (5.1) + `search_query.py` (7.4). *Acepta:* tests de 7.4.
+- [x] **2.3** `live_sync.py`: nuevo archivo en chat compartido → aparece en la búsqueda; borrado → desaparece;
   en chat no compartido → se ignora. *Acepta:* tests con el fake.
 - [ ] **2.4** `tree.py` (7.5) + `export.py` (CSV y JSON con path, size, kind, dur). CLI: `tgshare index`,
   `tgshare tree`, `tgshare find "<texto>"`, `tgshare export lista.csv`. *Acepta:* con cuenta real, indexar un
   grupo de prueba propio y ver el árbol.
+  *Estado:* código y tests con fake hechos; **falta la prueba con cuenta real** para marcarla.
 
 ### Fase 3 — Leer archivos de Telegram (streamer + caché)
 - [ ] **3.1** `open_stream` con alineado (7.2) + test de `skip`.
@@ -681,3 +682,4 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 - 2026-12-17 — Plan v1 (Opus): rediseño a hub + P2P + relay, GUI PySide6, selección de chats, índice virtual con FTS5. Plan anterior en `docs/PLAN_v0.md`.
 - 2026-12-17 — Fase 0 completa (0.1–0.3). Estructura de `tgshare/` con docstrings, `pyproject.toml` (setuptools, `.venv` local), `framing.py` (`MAX_FRAME`, `FrameTooLarge`; recv comprueba la longitud antes de leer el cuerpo), `config.py` + `logs.py` (nuevo archivo no previsto en la sección 4; incluye `SecretFilter` para la lista de seguridad), `names.py` (+ `confine()` anti path traversal), `protocol.py` (dataclass por mensaje, `parse_hub`/`parse_peer`, `RelayHello` sin campo `t` según 6.3). `pip install -e .[dev,gui,hub]` OK en Python 3.14 (PySide6 6.12, Telethon 1.46, cryptg 0.6); 97 tests pasan, `ruff` limpio. El prototipo v0 (`index.py`, `node.py`, `tg.py`, `test_local.py`) sigue en la raíz, excluido de ruff y de pytest hasta la tarea 5.5.
 - 2026-12-17 — Fase 1 (1.1–1.3 hechas; **1.4 pendiente solo de la prueba con cuenta real**). `source.py` (interfaz, excepciones, `KINDS`), `fake_source.py` (+ `make_file`, `fake_content`, `simulate_new_file/deleted`, `mark_gone`), `telethon_source.py` (login sin consola, caché de entidades con `get_dialogs()`, `iter_files` por filtro del servidor, `open_stream` con alineado ya implementado vía `drop_prefix`; la tarea 3.1 sigue pendiente de su test con los offsets 0, 1, REQ-1, REQ y REQ+7), `db.py` (esquema 5.1 completo con migraciones por `schema_version`, `upsert_chats`, `set_shared`, `shared_chat_ids`; `ProtectedChat`/`UnknownChat`), `cli.py` (`tg-login`, `chats`, `share`, `unshare`, `--data-dir`). 139 tests pasan, `ruff` limpio. Decisiones menores: (a) `TelethonSource` emite `on_new_file`/`on_deleted` de **todos** los chats; el filtrado por chats compartidos se hace en `live_sync` (2.3); (b) `upsert_chats` conserva shared/alias/types, pone `available=0` a los que ya no salen y des-comparte un chat que pasa a protegido; (c) `chats` refresca desde Telegram, `share`/`unshare` solo usan la BD local (el chat debe haber salido antes en `tgshare chats`). **Pendiente manual para cerrar 1.4:** `tgshare tg-login` con cuenta real (con 2FA), `tgshare chats`, comprobar el listado y que `share` rechaza un chat protegido; después `pytest -m telegram` y anotar aquí el resultado.
+- 2026-12-17 — Fase 2 (2.1–2.3 hechas; **2.4 pendiente solo de la prueba con cuenta real**; sigue pendiente también la de 1.4, de la que depende). Nuevo: `events.py` (`EventBus`, `IndexProgress/IndexDone/IndexPaused/SharesChanged`), `search_query.py`, `shares/indexer.py` (lotes de 500 en una transacción con filas+FTS+punto de control, 1 chat a la vez, FloodWait → `IndexPaused` + espera + reanudar), `shares/live_sync.py`, `shares/tree.py` (`build_items`, `build_tree`, `totals`, `ShareTree` con caché invalidable por `SharesChanged`), `shares/export.py` (CSV con `utf-8-sig` y JSON), y en `db.py`: `transaction()` (lock + rollback en error/cancelación), `add_files`, `mark_deleted`, `search_files`, `shared_files`, `get_shared_file`, checkpoints. CLI: `index [chat_id]`, `tree`, `find`, `export [--format]`. 189 tests pasan, `ruff` limpio; el test de 10.000 archivos cancelado a mitad y relanzado da 10.000 filas sin duplicados y con FTS coherente. **Correcciones al plan:** (a) 7.4: la puntuación dentro de una palabra separa términos (si no, `tema.mp3` no se encontraba); (b) 7.1: nueva excepción `FloodWait`. **Decisiones:** (c) alias o título forman parte del texto indexado en FTS (`folder`), así que cambiarlos reindexa en FTS las filas del chat (la tabla es sin contenido y el borrado exige los mismos valores); (d) búsqueda y árbol solo muestran archivos cuyo tipo esté en `chats.types` (reducir tipos oculta, no borra); (e) duplicados de nombre: el que llegó después (menor `files.id` gana) recibe ` (msg_id)`, así añadir archivos nunca renombra los existentes; (f) `chat_id=None` en borrados solo afecta a chats `group` (grupos básicos). **Pendiente manual para cerrar 2.4:** con cuenta real, `tgshare share` + `tgshare index` en un grupo de prueba propio, `tgshare tree`, `tgshare find`, `tgshare export` y anotar el resultado aquí.

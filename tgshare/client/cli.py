@@ -10,7 +10,11 @@ from pathlib import Path
 
 from .config import Config, Paths, load_config, save_config
 from .db import Database, ProtectedChat, UnknownChat
+from .events import EventBus, IndexDone, IndexPaused, IndexProgress
 from .logs import setup_logging
+from .shares.export import export_items, guess_format
+from .shares.indexer import ChatNotShared, Indexer
+from .shares.tree import ShareTree, TreeNode, row_path
 from .telegram.source import (
     BadCode,
     BadPassword,
@@ -138,6 +142,106 @@ async def cmd_unshare(paths: Paths, chat_id: int) -> None:
         await db.close()
 
 
+def format_size(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{int(size)} B" if unit == "B" else f"{size:.1f} {unit}".replace(".", ",")
+        size /= 1024
+    raise AssertionError  # pragma: no cover
+
+
+def format_duration(sec: int | None) -> str:
+    if sec is None:
+        return ""
+    h, rest = divmod(int(sec), 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+async def cmd_index(paths: Paths, cfg: Config, factory: SourceFactory, chat_id: int | None) -> None:
+    db = await Database.open(paths.db)
+    try:
+        src = factory(paths, cfg)
+        await src.connect()
+        try:
+            if not await src.is_authorized():
+                raise CliError("No has iniciado sesión: ejecuta `tgshare tg-login`.")
+            bus = EventBus()
+            titles = {r["chat_id"]: r["title"] for r in await db.list_chats()}
+            def name(chat_id: int) -> str:
+                return titles.get(chat_id, str(chat_id))
+
+            bus.subscribe(IndexProgress, lambda e: print(f"  {name(e.chat_id)} [{e.kind}]: {e.count}"))
+            bus.subscribe(IndexPaused, lambda e: print(f"  Telegram pide esperar {e.seconds} s…"))
+            bus.subscribe(IndexDone, lambda e: print(f"Listo: {name(e.chat_id)} ({e.total} archivos)"))
+            indexer = Indexer(db, src, bus)
+            await indexer.refresh_chats()
+            if chat_id is not None:
+                try:
+                    await indexer.index_chat(chat_id)
+                except ChatNotShared as e:
+                    raise CliError(f"El chat {chat_id} no está compartido o no está disponible.") from e
+            else:
+                if not await db.list_chats(shared_only=True):
+                    raise CliError("No hay chats compartidos: usa `tgshare share <chat_id>`.")
+                await indexer.index_all()
+        finally:
+            await src.disconnect()
+    finally:
+        await db.close()
+
+
+def _print_tree(node: TreeNode, indent: int = 0) -> None:
+    for ch in node.sorted_children():
+        if ch.is_dir:
+            print("  " * indent + f"[{ch.name}]")
+            _print_tree(ch, indent + 1)
+        else:
+            it = ch.item
+            extra = f"  {format_duration(it['dur'])}" if it["dur"] is not None else ""
+            print("  " * indent + f"{ch.name}  ({format_size(it['size'])}){extra}")
+
+
+async def cmd_tree(paths: Paths) -> None:
+    db = await Database.open(paths.db)
+    try:
+        st = ShareTree(db)
+        if not await st.items():
+            print("No hay archivos compartidos (¿has ejecutado `tgshare index`?).")
+            return
+        _print_tree(await st.tree())
+        t = await st.totals()
+        print(f"\n{t.files} archivos, {t.folders} carpetas, {format_size(t.size)}")
+    finally:
+        await db.close()
+
+
+async def cmd_find(paths: Paths, text: str) -> None:
+    db = await Database.open(paths.db)
+    try:
+        rows = await db.search_files(text)
+        if not rows:
+            print("Sin resultados.")
+            return
+        table = [
+            [str(r["id"]), row_path(r), format_size(r["size"]), format_duration(r["duration"])] for r in rows
+        ]
+        print(format_table(["id", "ruta", "tamaño", "duración"], table))
+    finally:
+        await db.close()
+
+
+async def cmd_export(paths: Paths, dest: Path, fmt: str | None) -> None:
+    db = await Database.open(paths.db)
+    try:
+        items = await ShareTree(db).items()
+        await export_items(items, dest, fmt)
+        print(f"{len(items)} archivos exportados a {dest} ({fmt or guess_format(dest)}).")
+    finally:
+        await db.close()
+
+
 # ───────────────────────── entrada ─────────────────────────
 
 def build_parser() -> argparse.ArgumentParser:
@@ -152,6 +256,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--types", help="document,audio,video,photo (separados por comas)")
     u = sub.add_parser("unshare", help="dejar de compartir un chat")
     u.add_argument("chat_id", type=int)
+    i = sub.add_parser("index", help="indexar los chats compartidos (solo metadatos)")
+    i.add_argument("chat_id", type=int, nargs="?", help="solo este chat (por defecto, todos los compartidos)")
+    sub.add_parser("tree", help="mostrar el árbol de compartidos")
+    f = sub.add_parser("find", help="buscar en tus compartidos")
+    f.add_argument("text")
+    e = sub.add_parser("export", help="exportar la lista de compartidos")
+    e.add_argument("dest", type=Path)
+    e.add_argument("--format", choices=["csv", "json"], help="por defecto, según la extensión")
     return p
 
 
@@ -181,6 +293,16 @@ def main(
                 asyncio.run(cmd_share(paths, args.chat_id, args.alias, args.types))
             case "unshare":
                 asyncio.run(cmd_unshare(paths, args.chat_id))
+            case "index":
+                if not cfg.api_id or not cfg.api_hash:
+                    raise CliError("Falta api_id/api_hash: ejecuta `tgshare tg-login`.")
+                asyncio.run(cmd_index(paths, cfg, factory, args.chat_id))
+            case "tree":
+                asyncio.run(cmd_tree(paths))
+            case "find":
+                asyncio.run(cmd_find(paths, args.text))
+            case "export":
+                asyncio.run(cmd_export(paths, args.dest, args.format))
     except CliError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

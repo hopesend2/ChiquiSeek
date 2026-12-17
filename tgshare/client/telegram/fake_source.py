@@ -8,6 +8,7 @@ from .source import (
     BadPassword,
     DeletedCallback,
     FileGone,
+    FloodWait,
     NeedPassword,
     NewFileCallback,
     TelegramUnavailable,
@@ -49,6 +50,8 @@ class FakeTelegramSource:
         self._code_ok = False
         self._new_cbs: list[NewFileCallback] = []
         self._del_cbs: list[DeletedCallback] = []
+        self.flood_plan: list[tuple[int, int]] = []  # (tras N archivos servidos, segundos) → lanza FloodWait
+        self._served = 0
         self.stream_calls: list[tuple[int, int, int]] = []  # (chat_id, msg_id, offset) para los tests
 
     # ---- conexión y login ----
@@ -99,6 +102,9 @@ class FakeTelegramSource:
             key=lambda f: f.msg_id,
         )
         for f in rows:
+            if self.flood_plan and self._served >= self.flood_plan[0][0]:
+                raise FloodWait(self.flood_plan.pop(0)[1])
+            self._served += 1
             yield f
 
     async def open_stream(self, chat_id: int, msg_id: int, offset: int) -> AsyncIterator[bytes]:

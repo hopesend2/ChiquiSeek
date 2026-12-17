@@ -32,6 +32,14 @@ class TelegramUnavailable(Exception):
     """Sin conexión con Telegram; se puede reintentar."""
 
 
+class FloodWait(Exception):
+    """Telegram pide esperar `seconds` (espera larga; las cortas las duerme Telethon)."""
+
+    def __init__(self, seconds: int):
+        super().__init__(f"FloodWait {seconds}s")
+        self.seconds = seconds
+
+
 @dataclass
 class TgChat:
     chat_id: int  # id "marcado" de Telethon (utils.get_peer_id)
