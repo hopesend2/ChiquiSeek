@@ -1,1 +1,218 @@
-"""Implementación real con Telethon."""
+"""Implementación real de TelegramSource con Telethon (PLAN.md 7.2).
+
+`telegram.session` da acceso completo a la cuenta: nunca se registra en logs ni se envía por red.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+from telethon import TelegramClient, errors, events
+from telethon.tl import types as T
+
+from ...common.names import safe_filename
+from .source import (
+    BadCode,
+    BadPassword,
+    DeletedCallback,
+    FileGone,
+    NeedPassword,
+    NewFileCallback,
+    TelegramUnavailable,
+    TgChat,
+    TgFile,
+)
+
+log = logging.getLogger(__name__)
+
+REQ = 512 * 1024  # tamaño de petición MTProto; los offsets deben ir alineados a esto
+
+FILTERS = {
+    "document": T.InputMessagesFilterDocument,
+    "audio": T.InputMessagesFilterMusic,
+    "video": T.InputMessagesFilterVideo,
+    "photo": T.InputMessagesFilterPhotos,
+}
+
+
+def chat_kind(entity: Any) -> str:
+    if getattr(entity, "broadcast", False):
+        return "channel"
+    if getattr(entity, "megagroup", False):
+        return "supergroup"
+    return "group"
+
+
+def to_tgfile(m: Any, chat_id: int | None = None) -> TgFile | None:
+    """Convierte un mensaje de Telethon en TgFile, o None si no es un archivo compartible."""
+    if m is None or getattr(m, "media", None) is None:
+        return None
+    if m.voice or m.video_note or m.sticker or m.gif:
+        return None
+    f = m.file
+    if f is None or f.size is None:
+        return None
+    if m.photo is not None:
+        kind, key = "photo", f"tg-p{m.photo.id}"
+    elif m.document is not None:
+        kind = "audio" if m.audio else "video" if m.video else "document"
+        key = f"tg-d{m.document.id}"
+    else:  # p. ej. vista previa de enlace
+        return None
+    name = safe_filename(f.name or f"{kind}_{m.id}{f.ext or ''}")
+    return TgFile(
+        chat_id=chat_id if chat_id is not None else m.chat_id,
+        msg_id=m.id,
+        key=key,
+        kind=kind,
+        name=name,
+        size=f.size,
+        mime=f.mime_type,
+        date=m.date.isoformat(),
+        duration=f.duration,
+        width=f.width,
+        height=f.height,
+        performer=f.performer,
+        title=f.title,
+    )
+
+
+async def drop_prefix(chunks: AsyncIterator[bytes], skip: int) -> AsyncIterator[bytes]:
+    """Descarta los primeros `skip` bytes de un flujo de trozos (lógica de alineado de 7.2)."""
+    async for chunk in chunks:
+        if skip:
+            chunk, skip = chunk[skip:], max(0, skip - len(chunk))
+            if not chunk:
+                continue
+        yield chunk
+
+
+class TelethonSource:
+    def __init__(self, session_path: Path | str, api_id: int, api_hash: str):
+        self.client = TelegramClient(str(session_path), api_id, api_hash, flood_sleep_threshold=60)
+        self._new_cbs: list[NewFileCallback] = []
+        self._del_cbs: list[DeletedCallback] = []
+        self._handlers_added = False
+        self._cache_warm = False
+
+    # ---- conexión y login (sin consola: nunca client.start()) ----
+    async def connect(self) -> None:
+        try:
+            await self.client.connect()
+        except (OSError, ConnectionError, TimeoutError) as e:
+            raise TelegramUnavailable(str(e)) from e
+        if not self._handlers_added:  # se registran una sola vez
+            self.client.add_event_handler(self._on_message, events.NewMessage())
+            self.client.add_event_handler(self._on_deleted, events.MessageDeleted())
+            self._handlers_added = True
+        if await self.client.is_user_authorized():
+            await self._warm_cache()
+
+    async def is_authorized(self) -> bool:
+        try:
+            return await self.client.is_user_authorized()
+        except (OSError, ConnectionError) as e:
+            raise TelegramUnavailable(str(e)) from e
+
+    async def send_code(self, phone: str) -> None:
+        try:
+            await self.client.send_code_request(phone)
+        except (OSError, ConnectionError) as e:
+            raise TelegramUnavailable(str(e)) from e
+
+    async def sign_in(self, phone: str, code: str) -> None:
+        try:
+            await self.client.sign_in(phone=phone, code=code)
+        except errors.SessionPasswordNeededError as e:
+            raise NeedPassword from e
+        except (errors.PhoneCodeInvalidError, errors.PhoneCodeExpiredError, errors.PhoneCodeEmptyError) as e:
+            raise BadCode from e
+        await self._warm_cache()
+
+    async def sign_in_password(self, password: str) -> None:
+        try:
+            await self.client.sign_in(password=password)
+        except errors.PasswordHashInvalidError as e:
+            raise BadPassword from e
+        await self._warm_cache()
+
+    async def _warm_cache(self) -> None:
+        """Sin esto, get_messages(chat_id) falla con 'Could not find the input entity' en una sesión nueva."""
+        if not self._cache_warm:
+            await self.client.get_dialogs()
+            self._cache_warm = True
+
+    async def disconnect(self) -> None:
+        await self.client.disconnect()
+
+    # ---- chats y archivos ----
+    async def list_chats(self) -> list[TgChat]:
+        await self._warm_cache()
+        out: list[TgChat] = []
+        async for d in self.client.iter_dialogs():
+            if not (d.is_group or d.is_channel):
+                continue
+            e = d.entity
+            out.append(
+                TgChat(
+                    chat_id=d.id,
+                    title=d.name or str(d.id),
+                    kind=chat_kind(e),
+                    protected=bool(getattr(e, "noforwards", False)),
+                    members=getattr(e, "participants_count", None),
+                )
+            )
+        return out
+
+    async def iter_files(self, chat_id: int, kind: str, min_id: int) -> AsyncIterator[TgFile]:
+        # reverse=True: del más antiguo al más nuevo, para que last_msg_id avance en orden.
+        # FloodWaitError largo se propaga: lo trata el indexador.
+        async for m in self.client.iter_messages(chat_id, filter=FILTERS[kind], min_id=min_id, reverse=True):
+            f = to_tgfile(m, chat_id)
+            if f is not None:
+                yield f
+
+    async def open_stream(self, chat_id: int, msg_id: int, offset: int) -> AsyncIterator[bytes]:
+        # SIEMPRE volver a pedir el mensaje: la file_reference caduca.
+        try:
+            m = await self.client.get_messages(chat_id, ids=msg_id)
+        except (OSError, ConnectionError) as e:
+            raise TelegramUnavailable(str(e)) from e
+        except (errors.ChannelPrivateError, errors.ChatForbiddenError, errors.MessageIdInvalidError) as e:
+            raise FileGone from e
+        if m is None or m.media is None:
+            raise FileGone
+        aligned = offset - offset % REQ
+        raw = self.client.iter_download(m.media, offset=aligned, request_size=REQ)
+        async for chunk in drop_prefix(raw, offset - aligned):
+            yield chunk
+
+    # ---- eventos en vivo (se filtra por chats compartidos en live_sync) ----
+    def on_new_file(self, cb: NewFileCallback) -> None:
+        self._new_cbs.append(cb)
+
+    def on_deleted(self, cb: DeletedCallback) -> None:
+        self._del_cbs.append(cb)
+
+    async def _on_message(self, event: Any) -> None:
+        if not self._new_cbs:
+            return
+        f = to_tgfile(event.message, event.chat_id)
+        if f is None:
+            return
+        for cb in self._new_cbs:
+            try:
+                await cb(f)
+            except Exception:
+                log.exception("fallo en el callback de archivo nuevo")
+
+    async def _on_deleted(self, event: Any) -> None:
+        # En canales/supergrupos trae chat_id; en grupos básicos llega None.
+        ids = list(event.deleted_ids)
+        for cb in self._del_cbs:
+            try:
+                await cb(event.chat_id, ids)
+            except Exception:
+                log.exception("fallo en el callback de borrado")

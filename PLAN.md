@@ -539,12 +539,13 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
   *Acepta:* tests de ida y vuelta de todos los mensajes y de mensajes inválidos.
 
 ### Fase 1 — Telegram: login y chats
-- [ ] **1.1** `source.py` (interfaz + excepciones) y `fake_source.py` (chats y archivos en memoria, `open_stream`
+- [x] **1.1** `source.py` (interfaz + excepciones) y `fake_source.py` (chats y archivos en memoria, `open_stream`
   devuelve bytes deterministas `bytes((i*7+msg_id) % 256 ...)`, permite simular `FileGone` y mensajes nuevos).
-- [ ] **1.2** `telethon_source.py`: login, `list_chats`, caché de entidades (7.2).
-- [ ] **1.3** `db.py`: esquema 5.1, `meta.schema_version`, funciones `upsert_chats`, `set_shared`, etc.
+- [x] **1.2** `telethon_source.py`: login, `list_chats`, caché de entidades (7.2).
+- [x] **1.3** `db.py`: esquema 5.1, `meta.schema_version`, funciones `upsert_chats`, `set_shared`, etc.
 - [ ] **1.4** CLI: `tgshare tg-login`, `tgshare chats` (tabla: id, tipo, protegido, compartido, título),
   `tgshare share <chat_id> [--alias X] [--types audio,video]`, `tgshare unshare <chat_id>`.
+  *Estado:* código y tests con fake hechos; **falta la prueba con cuenta real** (abajo) para marcarla.
   *Acepta:* con cuenta real, login con 2FA y listado correcto (test `@pytest.mark.telegram` + prueba manual
   anotada en el registro); `share` en un chat protegido es rechazado.
 
@@ -679,3 +680,4 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 - 2026-12-17 — Prototipo v0: índice SQLite, nodo P2P por inundación, indexador Telethon sin probar. `test_local.py` pasa.
 - 2026-12-17 — Plan v1 (Opus): rediseño a hub + P2P + relay, GUI PySide6, selección de chats, índice virtual con FTS5. Plan anterior en `docs/PLAN_v0.md`.
 - 2026-12-17 — Fase 0 completa (0.1–0.3). Estructura de `tgshare/` con docstrings, `pyproject.toml` (setuptools, `.venv` local), `framing.py` (`MAX_FRAME`, `FrameTooLarge`; recv comprueba la longitud antes de leer el cuerpo), `config.py` + `logs.py` (nuevo archivo no previsto en la sección 4; incluye `SecretFilter` para la lista de seguridad), `names.py` (+ `confine()` anti path traversal), `protocol.py` (dataclass por mensaje, `parse_hub`/`parse_peer`, `RelayHello` sin campo `t` según 6.3). `pip install -e .[dev,gui,hub]` OK en Python 3.14 (PySide6 6.12, Telethon 1.46, cryptg 0.6); 97 tests pasan, `ruff` limpio. El prototipo v0 (`index.py`, `node.py`, `tg.py`, `test_local.py`) sigue en la raíz, excluido de ruff y de pytest hasta la tarea 5.5.
+- 2026-12-17 — Fase 1 (1.1–1.3 hechas; **1.4 pendiente solo de la prueba con cuenta real**). `source.py` (interfaz, excepciones, `KINDS`), `fake_source.py` (+ `make_file`, `fake_content`, `simulate_new_file/deleted`, `mark_gone`), `telethon_source.py` (login sin consola, caché de entidades con `get_dialogs()`, `iter_files` por filtro del servidor, `open_stream` con alineado ya implementado vía `drop_prefix`; la tarea 3.1 sigue pendiente de su test con los offsets 0, 1, REQ-1, REQ y REQ+7), `db.py` (esquema 5.1 completo con migraciones por `schema_version`, `upsert_chats`, `set_shared`, `shared_chat_ids`; `ProtectedChat`/`UnknownChat`), `cli.py` (`tg-login`, `chats`, `share`, `unshare`, `--data-dir`). 139 tests pasan, `ruff` limpio. Decisiones menores: (a) `TelethonSource` emite `on_new_file`/`on_deleted` de **todos** los chats; el filtrado por chats compartidos se hace en `live_sync` (2.3); (b) `upsert_chats` conserva shared/alias/types, pone `available=0` a los que ya no salen y des-comparte un chat que pasa a protegido; (c) `chats` refresca desde Telegram, `share`/`unshare` solo usan la BD local (el chat debe haber salido antes en `tgshare chats`). **Pendiente manual para cerrar 1.4:** `tgshare tg-login` con cuenta real (con 2FA), `tgshare chats`, comprobar el listado y que `share` rechaza un chat protegido; después `pytest -m telegram` y anotar aquí el resultado.

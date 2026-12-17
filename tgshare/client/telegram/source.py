@@ -1,1 +1,76 @@
-"""Interfaz TelegramSource + dataclasses TgChat, TgFile."""
+"""Interfaz TelegramSource + dataclasses TgChat, TgFile (PLAN.md 7.1).
+
+Todo el código de tgshare habla con Telegram a través de esta interfaz. Los tests usan FakeTelegramSource.
+"""
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+KINDS = ("document", "audio", "video", "photo")
+CHAT_KINDS = ("group", "supergroup", "channel")
+
+
+class NeedPassword(Exception):
+    """La cuenta tiene 2FA: llamar a sign_in_password()."""
+
+
+class BadCode(Exception):
+    """Código de login incorrecto o caducado."""
+
+
+class BadPassword(Exception):
+    """Contraseña 2FA incorrecta."""
+
+
+class FileGone(Exception):
+    """El mensaje o su archivo ya no existe (o no es accesible)."""
+
+
+class TelegramUnavailable(Exception):
+    """Sin conexión con Telegram; se puede reintentar."""
+
+
+@dataclass
+class TgChat:
+    chat_id: int  # id "marcado" de Telethon (utils.get_peer_id)
+    title: str
+    kind: str  # group | supergroup | channel
+    protected: bool  # noforwards
+    members: int | None
+
+
+@dataclass
+class TgFile:
+    chat_id: int
+    msg_id: int
+    key: str  # tg-d<document.id> | tg-p<photo.id>
+    kind: str  # document | audio | video | photo
+    name: str
+    size: int
+    mime: str | None
+    date: str
+    duration: int | None
+    width: int | None
+    height: int | None
+    performer: str | None
+    title: str | None
+
+
+NewFileCallback = Callable[[TgFile], Awaitable[None]]
+DeletedCallback = Callable[[int | None, list[int]], Awaitable[None]]  # (chat_id o None, msg_ids)
+
+
+class TelegramSource(Protocol):
+    async def connect(self) -> None: ...
+    async def is_authorized(self) -> bool: ...
+    async def send_code(self, phone: str) -> None: ...
+    async def sign_in(self, phone: str, code: str) -> None: ...  # lanza NeedPassword
+    async def sign_in_password(self, password: str) -> None: ...
+    async def list_chats(self) -> list[TgChat]: ...
+    def iter_files(self, chat_id: int, kind: str, min_id: int) -> AsyncIterator[TgFile]: ...  # ascendente
+    def open_stream(self, chat_id: int, msg_id: int, offset: int) -> AsyncIterator[bytes]: ...  # FileGone
+    def on_new_file(self, cb: NewFileCallback) -> None: ...
+    def on_deleted(self, cb: DeletedCallback) -> None: ...
+    async def disconnect(self) -> None: ...
