@@ -91,6 +91,10 @@ def load_config(paths: Paths) -> Config:
         for f in fields(Config):
             if f.name in data:
                 setattr(cfg, f.name, data[f.name])
+    if not cfg.api_id or not cfg.api_hash:  # credenciales incluidas en el build, si las hay
+        from .builtin_api import builtin_api
+        if (b := builtin_api()) is not None:
+            cfg.api_id, cfg.api_hash = b
     return cfg
 
 

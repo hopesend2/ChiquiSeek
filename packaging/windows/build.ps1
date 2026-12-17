@@ -4,6 +4,7 @@
  Uso:  powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
  Salida: dist\tgshare\ (portable), dist\tgshare-<versión>-win64.zip, dist\tgshare-setup-<versión>.exe
 #>
+param([string]$ApiFrom = "")
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $msys = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { "C:\msys64" }
@@ -25,6 +26,9 @@ Write-Host "== Dependencias de Python"
 & $py -m pip install --quiet telethon async-upnp-client pyaes rsa pystray pyinstaller segno
 & $py -m pip install --quiet --no-deps "aioslsk>=1.7.3,<1.8"
 & $py -m pip install --quiet --no-deps $root
+
+Write-Host "== Credenciales de Telegram del build (opcional: -ApiFrom o TGSHARE_API_ID/TGSHARE_API_HASH)"
+if ($ApiFrom) { & $py "$root\packaging\make_api_blob.py" $ApiFrom } else { & $py "$root\packaging\make_api_blob.py" }
 
 Write-Host "== Iconos"
 & $py "$root\packaging\make_icons.py"
