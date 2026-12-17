@@ -19,6 +19,7 @@ MAX_ROOMS_PER_USER = 10
 MAX_ROOM_USERS = 1000
 MAX_ITEMS = 100
 MAX_BROWSE_DATA = 4 * 1024 * 1024  # bytes del campo `data` (base64)
+MAX_BROWSE_PARTS = 8  # un listado grande se envía en varias partes, cada una dentro de ese tope
 KINDS = ("document", "audio", "video", "photo")
 DENY_REASONS = ("not_shared", "gone", "ignored", "too_big")
 LOGIN_ERRORS = ("bad_credentials", "banned", "version", "taken", "invalid_name")
@@ -249,13 +250,17 @@ class BrowseData(Message):
     tok: str
     to: str
     data: str  # base64(zlib(JSON lista de items))
-    total: int = 0  # archivos que tiene en realidad (si es más que los de `data`, la lista va recortada)
+    total: int = 0  # archivos que tiene en realidad (si es más que los enviados, la lista va recortada)
+    part: int = 0   # número de parte (desde 0) y total de partes de este listado
+    parts: int = 1
 
     def validate(self) -> None:
         _check_tok(self.tok)
         _check_name(self.to)
         if len(self.data) > MAX_BROWSE_DATA:
             raise ProtocolError("data supera 4 MB")
+        if not 1 <= self.parts <= MAX_BROWSE_PARTS or not 0 <= self.part < self.parts:
+            raise ProtocolError("partes inválidas")
 
 
 @dataclass
@@ -265,10 +270,14 @@ class BrowseDataIn(Message):
     from_: str = _alias("from")
     data: str = ""
     total: int = 0
+    part: int = 0
+    parts: int = 1
 
     def validate(self) -> None:
         if len(self.data) > MAX_BROWSE_DATA:
             raise ProtocolError("data supera 4 MB")
+        if not 1 <= self.parts <= MAX_BROWSE_PARTS or not 0 <= self.part < self.parts:
+            raise ProtocolError("partes inválidas")
 
 
 @dataclass

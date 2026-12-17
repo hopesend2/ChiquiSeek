@@ -105,7 +105,8 @@ async def test_browse_roundtrip(hub, raws):
     assert await bob.recv("browse_in") == {"t": "browse_in", "tok": "b1", "from": "ana"}
     data = pack([ITEM])
     await bob.send(P.BrowseData("b1", "ana", data).to_dict())
-    expected = {"t": "browse_data_in", "tok": "b1", "from": "bob", "data": data, "total": 0}
+    expected = {"t": "browse_data_in", "tok": "b1", "from": "bob", "data": data, "total": 0, "part": 0,
+                "parts": 1}
     assert await ana.recv("browse_data_in") == expected
     # una respuesta por petición
     await bob.send(P.BrowseData("b1", "ana", data).to_dict())

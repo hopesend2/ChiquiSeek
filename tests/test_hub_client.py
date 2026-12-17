@@ -346,3 +346,50 @@ async def test_browse_total_travels_through_the_hub(hub, nodes):
             break
         await asyncio.sleep(0.05)
     assert ana.browses[0].total == 2 == len(ana.browses[0].items)
+
+
+def test_big_listings_are_split_into_parts(monkeypatch):
+    from tgshare.client.net.hub_client import pack_listing_parts
+    from tgshare.common import protocol as P
+
+    monkeypatch.setattr(P, "MAX_BROWSE_DATA", 6_000)
+    items = [{"id": i, "path": f"Carpeta {i % 7}/tema número {i}.mp3", "size": 1000 + i, "kind": "audio",
+              "dur": 60, "key": f"tg-d{i}"} for i in range(400)]
+    parts, sent = pack_listing_parts(items)
+    assert 1 < len(parts) <= P.MAX_BROWSE_PARTS and sent == 400
+    assert all(len(p) <= 6_000 for p in parts)
+    assert [it for p in parts for it in unpack_listing(p)] == items
+    assert pack_listing_parts([]) == (pack_listing_parts([])[0], 0) and len(pack_listing_parts([])[0]) == 1
+
+
+async def test_listing_in_parts_goes_through_the_hub_and_is_reassembled(hub, nodes, monkeypatch):
+    from tgshare.common import protocol as P
+
+    monkeypatch.setattr(P, "MAX_BROWSE_DATA", 6_000)
+    ana = await nodes(hub, "ana", ["x.mp3"])
+    await nodes(hub, "bob", [f"tema número {i}.mp3" for i in range(300)])
+    await ana.client.browse("bob")
+    for _ in range(100):
+        if ana.browses:
+            break
+        await asyncio.sleep(0.05)
+    assert len(ana.browses) == 1
+    assert len(ana.browses[0].items) == 300 == ana.browses[0].total  # llegó entero, en varias partes
+
+
+async def test_hub_only_accepts_browse_parts_in_order(hub, raws):
+    from tgshare.common import protocol as P
+
+    ana, bob = await raws(hub, "ana"), await raws(hub, "bob")
+    await ana.send(P.Browse("b9", "bob").to_dict())
+    await bob.recv("browse_in")
+    # empieza por la parte 1: no vale
+    await bob.send(P.BrowseData("b9", "ana", pack_listing([]), 0, 1, 3).to_dict())
+    assert (await bob.recv("error"))["reason"] == "bad_token"
+    for k in range(3):
+        await bob.send(P.BrowseData("b9", "ana", pack_listing([]), 0, k, 3).to_dict())
+        got = await ana.recv("browse_data_in")
+        assert (got["part"], got["parts"]) == (k, 3)
+    # ya terminó: el token está gastado
+    await bob.send(P.BrowseData("b9", "ana", pack_listing([]), 0, 0, 3).to_dict())
+    assert (await bob.recv("error"))["reason"] == "bad_token"

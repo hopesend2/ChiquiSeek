@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tgshare.client.db import Database  # noqa: E402
 from tgshare.client.events import EventBus  # noqa: E402
 from tgshare.client.gui.models import tree_rows  # noqa: E402
-from tgshare.client.net.hub_client import pack_listing, unpack_listing  # noqa: E402
+from tgshare.client.net.hub_client import pack_listing_parts, unpack_listing  # noqa: E402
 from tgshare.client.shares.export import export_items  # noqa: E402
 from tgshare.client.shares.local_indexer import LocalIndexer, scan_folder  # noqa: E402
 from tgshare.client.shares.tree import ShareTree  # noqa: E402
@@ -156,10 +156,11 @@ async def main(args: argparse.Namespace) -> int:
         print(f"{'':<46}          raíz={len(top)} filas, subcarpeta mayor={len(sub)} filas")
 
         with t("empaquetar listado (Explorar, enviar)"):
-            data = await asyncio.to_thread(pack_listing, items)
-        print(f"{'':<46}          {len(data) / 1024:.0f} KiB base64 (límite 4096 KiB)")
+            parts, _sent = await asyncio.to_thread(pack_listing_parts, items)
+        print(f"{'':<46}          {len(parts)} parte(s), {sum(len(x) for x in parts) / 1024:.0f} KiB base64 en total "
+              f"(límite 4096 KiB por parte)")
         with t("desempaquetar y validar (Explorar - recibir)"):
-            back = await asyncio.to_thread(unpack_listing, data)
+            back = [it for x in parts for it in await asyncio.to_thread(unpack_listing, x)]
         print(f"{'':<46}          {len(back)} de {len(items)} items recibidos")
 
         with t("exportar CSV"):

@@ -79,6 +79,7 @@ class HubServer:
         self.sessions: dict[str, Session] = {}
         self.searches: dict[str, tuple[str, float]] = {}  # tok -> (buscador, caducidad)
         self.browses: dict[str, tuple[str, str, float]] = {}  # tok -> (solicitante, objetivo, caducidad)
+        self.browse_next: dict[str, int] = {}  # tok -> siguiente parte esperada (listados en varias partes)
         self.connects: dict[str, tuple[str, str, float]] = {}  # tok -> (A, B, caducidad)
         self.rooms: dict[str, tuple[str, set[str]]] = {}  # clave -> (nombre visible, usuarios (claves))
         self._pending: dict[str, tuple[str, dict[str, None], dict[str, None]]] = {}  # presencia por enviar
@@ -259,6 +260,7 @@ class HubServer:
         now = self.clock()
         self.searches = {k: v for k, v in self.searches.items() if v[1] > now}
         self.browses = {k: v for k, v in self.browses.items() if v[2] > now}
+        self.browse_next = {k: v for k, v in self.browse_next.items() if k in self.browses}
         self.connects = {k: v for k, v in self.connects.items() if v[2] > now}
 
     def _register(self, table: dict, tok: str, value: tuple) -> bool:
@@ -409,10 +411,17 @@ class HubServer:
         if entry is None or entry[1] != sess.key or entry[0] != m.to.lower():
             sess.send(P.Error("bad_token", "browse_data"))
             return
-        del self.browses[m.tok]  # una respuesta por petición
+        if m.part != self.browse_next.get(m.tok, 0):  # las partes llegan en orden y una sola vez
+            sess.send(P.Error("bad_token", "browse_data"))
+            return
+        if m.part + 1 >= m.parts:
+            del self.browses[m.tok]  # una respuesta por petición (con todas sus partes)
+            self.browse_next.pop(m.tok, None)
+        else:
+            self.browse_next[m.tok] = m.part + 1
         requester = self._find(m.to)
         if requester is not None:
-            requester.send(P.BrowseDataIn(m.tok, sess.user, m.data, m.total))
+            requester.send(P.BrowseDataIn(m.tok, sess.user, m.data, m.total, m.part, m.parts))
 
     def _on_connect(self, sess: Session, m: P.Connect) -> None:
         target = self._find(m.to)

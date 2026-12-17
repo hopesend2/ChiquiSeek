@@ -62,6 +62,29 @@ def pack_listing(items: list[dict]) -> str:
         items = items[: len(items) // 2]
 
 
+def pack_listing_parts(items: list[dict]) -> tuple[list[str], int]:
+    """Items → varias partes que caben cada una en el tope de 4 MB. Devuelve (partes, items enviados).
+
+    Solo se recorta si ni con MAX_BROWSE_PARTS partes (o MAX_LISTING_ITEMS items) cabe todo."""
+    items = items[:MAX_LISTING_ITEMS]
+    parts: list[str] = []
+    i, n = 0, 100_000
+    while i < len(items) and len(parts) < P.MAX_BROWSE_PARTS:
+        chunk = items[i:i + n]
+        data = _pack(chunk)
+        while len(data) > P.MAX_BROWSE_DATA and len(chunk) > 1:
+            n = max(1, len(chunk) // 2)
+            chunk = items[i:i + n]
+            data = _pack(chunk)
+        parts.append(data)
+        i += len(chunk)
+    return (parts or [_pack([])]), i
+
+
+def _pack(items: list[dict]) -> str:
+    return base64.b64encode(zlib.compress(json.dumps(items, ensure_ascii=False).encode())).decode("ascii")
+
+
 def unpack_listing(data: str) -> list[dict]:
     """Inverso de pack_listing, validando todo lo que llega de otro usuario."""
     try:
@@ -115,6 +138,8 @@ class HubClient:
         self._status_task: asyncio.Task | None = None
         self._searches: dict[str, float] = {}
         self._browses: dict[str, tuple[str, float]] = {}
+        self._browse_acc: dict[str, list[dict]] = {}  # partes ya recibidas de un listado grande
+        self._parts_seen: dict[str, int] = {}
         self.rooms: dict[str, str] = {}  # clave -> nombre visible; se reentra tras una reconexión
         self._handlers: dict[type[Message], list[Callable[[Message], Awaitable[None] | None]]] = {}
         self._unsub = self.bus.subscribe(SharesChanged, self._on_shares_changed)
@@ -197,6 +222,8 @@ class HubClient:
         now = self._clock()
         self._searches = {k: v for k, v in self._searches.items() if v > now}
         self._browses = {k: v for k, v in self._browses.items() if v[1] > now}
+        self._browse_acc = {k: v for k, v in self._browse_acc.items() if k in self._browses}
+        self._parts_seen = {k: v for k, v in self._parts_seen.items() if k in self._browses}
 
     # ───────────── bucle principal con reconexión ─────────────
     async def _run(self) -> None:
@@ -326,8 +353,9 @@ class HubClient:
         if m.from_.lower() in await self.db.list_ignored():
             return
         items = await self.tree.items()
-        data = await asyncio.to_thread(pack_listing, items)
-        await self.send(P.BrowseData(m.tok, m.from_, data, len(items)))
+        parts, _sent = await asyncio.to_thread(pack_listing_parts, items)
+        for k, data in enumerate(parts):
+            await self.send(P.BrowseData(m.tok, m.from_, data, len(items), k, len(parts)))
 
     async def _on_results(self, m: P.ResultsIn) -> None:
         self._expire()
@@ -340,14 +368,33 @@ class HubClient:
         entry = self._browses.get(m.tok)
         if entry is None or entry[0] != m.from_.lower():
             return
-        del self._browses[m.tok]
+        acc = self._browse_acc.get(m.tok, [])
+        if m.part != self._parts_seen.get(m.tok, 0):
+            self._drop_browse(m.tok)  # parte repetida o desordenada
+            return
         try:
             items = await asyncio.to_thread(unpack_listing, m.data)
         except ProtocolError as e:
             log.warning("listado inválido de %s: %s", m.from_, e)
+            self._drop_browse(m.tok)
             self.bus.emit(HubError("bad_listing", "browse_data"))
             return
-        self.bus.emit(BrowseResult(m.tok, m.from_, items, max(m.total, len(items))))
+        acc = acc + items
+        if len(acc) > MAX_LISTING_ITEMS:
+            self._drop_browse(m.tok)
+            self.bus.emit(HubError("bad_listing", "browse_data"))
+            return
+        if m.part + 1 < m.parts:  # faltan partes
+            self._browse_acc[m.tok] = acc
+            self._parts_seen[m.tok] = m.part + 1
+            return
+        self._drop_browse(m.tok)
+        self.bus.emit(BrowseResult(m.tok, m.from_, acc, max(m.total, len(acc))))
+
+    def _drop_browse(self, tok: str) -> None:
+        self._browses.pop(tok, None)
+        self._browse_acc.pop(tok, None)
+        self._parts_seen.pop(tok, None)
 
     # ───────────── estadísticas ─────────────
     def _on_shares_changed(self, _event: Any) -> None:
