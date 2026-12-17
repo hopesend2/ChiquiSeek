@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import shutil
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -229,6 +230,9 @@ class DownloadManager:
         await self._set(did, state="transferring", received=received, error=None)
         await self._emit(did, mode=conn.mode)  # la UI muestra cómo se conectó (directa/inversa/relay)
         part.parent.mkdir(parents=True, exist_ok=True)
+        free = await asyncio.to_thread(lambda: shutil.disk_usage(part.parent).free)
+        if size - received > free:  # el tamaño lo dice el otro extremo: no dejar que llene el disco
+            return await self._fail(did, "disk_full")
         t_emit = t_save = time.monotonic()
         last = received
         f = await asyncio.to_thread(open, part, "ab" if offset else "wb")

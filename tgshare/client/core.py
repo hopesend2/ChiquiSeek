@@ -6,9 +6,11 @@ La GUI (y los tests) solo hablan con esta clase y con el `EventBus`. Es la misma
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .config import Config, Paths, save_config
 from .db import Database
@@ -30,6 +32,27 @@ from .transfers.uploads import UploadManager
 log = logging.getLogger(__name__)
 
 GB = 1024**3
+
+
+class InsecureHubUrl(ValueError):
+    """Un hub fuera de la red local debe usar wss:// (la contraseña viaja en el login)."""
+
+
+def check_hub_url(url: str) -> None:
+    u = urlsplit(url)
+    if u.scheme == "wss":
+        return
+    if u.scheme != "ws" or not u.hostname:
+        raise InsecureHubUrl(f"URL de hub no válida: {url!r} (usa wss://servidor)")
+    msg = "Un hub remoto debe usar wss:// (cifrado); ws:// solo se admite en la red local."
+    if u.hostname == "localhost":
+        return
+    try:
+        ip = ipaddress.ip_address(u.hostname)
+    except ValueError:
+        raise InsecureHubUrl(msg) from None
+    if not (ip.is_loopback or ip.is_private):
+        raise InsecureHubUrl(msg)
 
 
 class App:
@@ -226,6 +249,7 @@ class App:
     async def connect_hub(self, username: str, password: str, register: bool = False,
                           timeout: float = 10.0) -> None:  # noqa: ASYNC109
         """Entra (o se registra) en el hub. Lanza LoginRejected(reason) o TimeoutError."""
+        check_hub_url(self.cfg.hub_url)
         await self.disconnect_hub()
         hub = HubClient(self.cfg.hub_url, username, password, self.db, self.tree, self.bus,
                         peer_port=self.listener.port, register=register, slots=self.uploads.slots_free,

@@ -86,4 +86,8 @@ def save_config(paths: Paths, cfg: Config) -> None:
     data = {k: v for k, v in asdict(cfg).items() if v is not None}  # TOML no tiene null
     tmp = paths.config.with_suffix(".toml.tmp")
     tmp.write_text(tomli_w.dumps(data), encoding="utf-8")
+    try:
+        tmp.chmod(0o600)  # contiene el api_hash (en Windows no hace nada: ya está en el perfil del usuario)
+    except OSError:
+        pass
     tmp.replace(paths.config)

@@ -5,7 +5,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
-from ..core import App
+from ..core import App, InsecureHubUrl
 from ..net.connector import ConnectFailed, PeerOffline
 from ..net.hub_client import LoginRejected
 from ..telegram.source import BadCode, BadPassword, TelegramUnavailable
@@ -43,6 +43,8 @@ def error_text(exc: BaseException) -> str:
         return "No se pudo conectar con ese usuario."
     if isinstance(exc, IgnoredUser):
         return f"Has ignorado a {exc}."
+    if isinstance(exc, InsecureHubUrl):
+        return str(exc)
     if isinstance(exc, TimeoutError):
         return "El hub no responde (¿URL correcta y hub en marcha?)."
     if isinstance(exc, ConnectionError):

@@ -2,24 +2,11 @@
 from __future__ import annotations
 
 import logging
-import re
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-# api_hash, contraseñas, sesión y códigos de login nunca deben llegar a un log.
-_SECRET = re.compile(
-    r"(?i)\b(api_hash|password|pw|pass|session|code|token)\b(\s*[=:]\s*)(\S+)"
-)
-
-
-class SecretFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        msg = record.getMessage()
-        redacted = _SECRET.sub(r"\1\2***", msg)
-        if redacted != msg:
-            record.msg, record.args = redacted, None
-        return True
+from ..common.logfilter import SecretFilter, quiet_libraries
 
 
 def setup_logging(logs_dir: Path, level: int = logging.INFO, console: bool = True) -> None:
@@ -29,6 +16,7 @@ def setup_logging(logs_dir: Path, level: int = logging.INFO, console: bool = Tru
         root.removeHandler(h)
         h.close()
     root.setLevel(level)
+    quiet_libraries(level)
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
     handlers: list[logging.Handler] = [
         RotatingFileHandler(logs_dir / "tgshare.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")

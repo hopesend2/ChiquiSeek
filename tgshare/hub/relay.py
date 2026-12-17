@@ -121,7 +121,7 @@ class Relay:
             while data := await asyncio.wait_for(src.read(CHUNK), self.idle):
                 await throttle.consume(len(data))
                 dst.write(data)
-                await dst.drain()
+                await asyncio.wait_for(dst.drain(), self.idle)  # un extremo que no lee no atasca el par
                 self.bytes_total += len(data)
         except (ConnectionError, OSError, TimeoutError):
             pass

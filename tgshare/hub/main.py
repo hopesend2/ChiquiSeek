@@ -7,6 +7,7 @@ import logging
 from dataclasses import fields
 from pathlib import Path
 
+from ..common.logfilter import SecretFilter, quiet_libraries
 from .config import HubConfig, load_hub_config
 from .server import HubServer
 
@@ -47,8 +48,11 @@ async def run(cfg: HubConfig) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+    level = logging.DEBUG if args.verbose else logging.INFO
+    logging.basicConfig(level=level, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+    for h in logging.getLogger().handlers:  # el hub ve contraseñas y búsquedas: nunca a un log
+        h.addFilter(SecretFilter())
+    quiet_libraries(level)
     try:
         asyncio.run(run(config_from_args(args)))
     except KeyboardInterrupt:
