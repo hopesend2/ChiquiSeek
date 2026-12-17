@@ -13,7 +13,7 @@ explorar y descargar** esos archivos igual que en Soulseek.
 > 4. Al terminar una tarea: márcala `[x]` y añade una línea al *Registro de cambios* (al final).
 > 5. El protocolo (sección 6) tiene una única fuente de verdad: `tgshare/common/protocol.py`. Si cambias un
 >    mensaje, actualiza a la vez el código y la sección 6, y sube `PROTOCOL_VERSION`.
-> 6. El núcleo **no importa nada de Qt**. La UI solo llama al núcleo y escucha sus eventos.
+> 6. El núcleo **no importa ningún toolkit gráfico (GTK)**. La UI solo llama al núcleo y escucha sus eventos.
 > 7. Telegram siempre detrás de la interfaz `TelegramSource` (sección 7.1). Los tests usan `FakeTelegramSource`:
 >    ningún test necesita una cuenta real salvo los marcados `@pytest.mark.telegram` (se saltan por defecto).
 > 8. Si algo de este plan resulta ser falso al implementarlo (una API de Telethon que no existe, etc.), corrige
@@ -61,7 +61,7 @@ explorar y descargar** esos archivos igual que en Soulseek.
 | D2 | **Índice virtual.** Indexar = metadatos. El contenido se pide a Telegram solo cuando un peer lo descarga. | Compartir 50.000 archivos sin ocupar disco ni gastar ancho de banda de Telegram. |
 | D3 | **Identidad tgshare separada de Telegram.** | Privacidad: nadie de la red debe poder saber quién eres en Telegram. |
 | D4 | **Streaming + caché LRU en disco.** El que sube lee de Telegram y va escribiendo al socket a la vez. Si la descarga empieza en el byte 0, además guarda en caché. | El que descarga no espera a que el otro termine de bajarlo entero. Los archivos populares no se vuelven a pedir a Telegram. |
-| D5 | **GUI de escritorio con GTK4 + libadwaita (PyGObject), para Linux y Windows.** *(Decisión del usuario, 2026-12-17; sustituye a PySide6 + qasync.)* El bucle de eventos se integra con asyncio mediante la política de eventos de GLib de PyGObject (`gi.events.GLibEventLoopPolicy`, PyGObject ≥ 3.50) en lugar de qasync. | Interfaz moderna y consistente en ambos sistemas. **Riesgo a validar al empezar la Fase 6:** en Windows GTK4/libadwaita no se instalan con `pip`; hay que usar el runtime de MSYS2 o gvsbuild, y empaquetar (8.1) es más laborioso que con Qt. El núcleo no cambia: no importa nada de la GUI. |
+| D5 | **GUI de escritorio con GTK4 + libadwaita (PyGObject), para Linux y Windows.** *(Decisión del usuario, 2026-12-17; sustituye a PySide6 + qasync.)* El núcleo corre en un hilo asyncio y la GUI (hilo principal, bucle de GLib) recibe sus eventos por `GLib.idle_add` (`gui/bridge.py`); sin qasync ni `GLibEventLoopPolicy`. | Interfaz moderna y consistente en ambos sistemas. **Riesgo confirmado en la Fase 6 (en la máquina de desarrollo no hay GTK y no se pudo ejecutar la GUI):** en Windows GTK4/libadwaita no se instalan con `pip`; hay que usar el runtime de MSYS2 o gvsbuild, y empaquetar (8.1) es más laborioso que con Qt. El núcleo no cambia: no importa nada de la GUI. |
 | D6 | **Telethon 1.x** (+ `cryptg`). | Cliente MTProto maduro. `cryptg` multiplica la velocidad de descarga (cifrado en C). |
 | D7 | **Clave de archivo = `tg-d<document.id>` / `tg-p<photo.id>`.** | El id de documento de Telegram se mantiene al reenviar el archivo → mismo archivo en varios chats o usuarios = misma clave (deduplicación y, más adelante, descarga desde varias fuentes). |
 | D8 | **SQLite (aiosqlite) + FTS5** con `tokenize='unicode61 remove_diacritics 2'`. | Búsqueda rápida que ignora acentos y mayúsculas, sin servidor de base de datos. |
@@ -87,7 +87,8 @@ dependencies = [
   "async-upnp-client>=0.38",
 ]
 [project.optional-dependencies]
-gui = ["PySide6>=6.6", "qasync>=0.27"]
+gui = ["PyGObject>=3.50"]
+tray = ["pystray>=0.19", "Pillow>=10"]
 hub = ["argon2-cffi>=23"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff"]
 
@@ -120,7 +121,7 @@ tgshare/
     client/
       config.py              # carga/guarda config.toml, rutas (platformdirs)
       logs.py                # logging: RotatingFileHandler + consola UTF-8 + filtro de secretos
-      events.py              # EventBus: suscripción a eventos del núcleo (sin Qt)
+      events.py              # EventBus: suscripción a eventos del núcleo (sin GUI)
       core.py                # clase App: arranca y conecta todos los servicios
       db.py                  # esquema, migraciones, consultas (aiosqlite)
       search_query.py        # texto del usuario -> consulta FTS5 segura
@@ -145,7 +146,7 @@ tgshare/
         downloads.py         # descargas persistentes, reanudación, verificación
       cli.py                 # comandos para probar sin GUI
       gui/
-        app.py               # main(): QApplication + qasync + App
+        app.py               # main(): Adw.Application + puente asyncio + App; --data-dir
         main_window.py       # pestañas
         wizard.py            # primer arranque
         chat_selector.py     # elegir grupos/canales
@@ -154,7 +155,8 @@ tgshare/
         browse_tab.py
         transfers_tab.py
         settings_dialog.py
-        models.py            # QAbstractItemModel / QStandardItemModel para las tablas y el árbol
+        models.py            # modelos puros (sin GTK): transferencias, búsquedas, árbol, selector de chats
+        bridge.py, context.py, widgets.py, tray.py  # puente asyncio↔GTK, errores en español, Gtk.ColumnView, bandeja
     hub/
       config.py              # HubConfig (puertos, relay, tiempos) + carga desde TOML
       main.py                # arranque, puertos, config
@@ -541,9 +543,9 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 - `core.App` crea y conecta todo y expone métodos async: `login_telegram…`, `set_chat_shared(chat_id, bool, alias, types)`,
   `reindex()`, `search(q) -> tok`, `browse(user) -> tok`, `download(user, item)`, `pause/resume/cancel(id)`, `export(path, fmt)`.
 - `EventBus` con eventos tipados (dataclasses): `HubStatus`, `IndexProgress`, `SearchResults`, `BrowseData`,
-  `TransferUpdate`, `Error`… La UI se suscribe; con `qasync` todo está en el mismo hilo, así que puede actualizar los widgets directamente en el callback.
-- Tablas grandes (resultados, compartidos con más de 10.000 filas): `QAbstractItemModel` propio, no `QTableWidget`.
-- Cerrar ventana → minimizar a la bandeja (`QSystemTrayIcon`); "Salir" de verdad desde el menú de la bandeja.
+  `TransferUpdate`, `Error`… La UI se suscribe a través de `gui/bridge.py`: el núcleo corre en un hilo asyncio propio y cada evento llega a la GUI en el hilo principal (`GLib.idle_add`), así que los callbacks pueden tocar widgets directamente. No se usa `GLibEventLoopPolicy` (cambia entre versiones de PyGObject y de Python).
+- Tablas grandes (resultados, compartidos con más de 10.000 filas): `Gtk.ColumnView` con `Gio.ListStore` (filas virtualizadas; `gui/widgets.py::Table`), nunca un widget por fila.
+- Cerrar ventana → minimizar a la bandeja; "Salir" de verdad desde su menú. GTK4 no trae bandeja: se usa `pystray` (extra opcional `tray`); sin él, cerrar la ventana sale del programa.
 
 ---
 
@@ -616,8 +618,8 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
   (quedan la inversa y el relay) y mostrar el estado "Puerto abierto: sí/no/UPnP". Cerrar el mapeo al salir.
 - [x] **5.5** Borrar el prototipo (`index.py`, `node.py`, `tg.py`, `test_local.py`) cuando todo lo anterior pase.
 
-### Fase 6 — GUI (PySide6)
-- [ ] **6.1** `gui/app.py`: `QApplication` + `qasync.QEventLoop`, arrancar `App`, cierre limpio (desconectar
+### Fase 6 — GUI (GTK4 + libadwaita)
+- [ ] **6.1** `gui/app.py`: `Adw.Application` + `AsyncBridge` (hilo asyncio), arrancar `App`, cierre limpio (desconectar
   Telegram, hub, UPnP).
 - [ ] **6.2** `wizard.py`: api_id/hash → teléfono → código → 2FA → cuenta tgshare (registro/login). Errores en
   línea (código incorrecto, nombre en uso).
@@ -645,7 +647,7 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
   CI). Medir latencia; si una búsqueda tarda más de 2 s, documentarlo aquí.
 
 ### Fase 8 — Distribución
-- [ ] **8.1** PyInstaller (`--windowed`, icono, incluir los plugins de Qt), probado en un Windows sin Python.
+- [ ] **8.1** Empaquetado con GTK: Windows → bundle de MSYS2/gvsbuild (+ PyInstaller o `gvsbuild`), Linux → Flatpak/AppImage; icono y runtime de GTK incluidos, probado en un Windows sin Python.
 - [ ] **8.2** `deploy/Dockerfile.hub` + `deploy/Caddyfile` (WSS en 443 → hub 8765; puerto del relay expuesto).
   README con instalación de cliente y hub.
 
@@ -698,7 +700,7 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 ## Referencias
 - Protocolo Soulseek (colas, conexiones indirectas): <https://nicotine-plus.org/doc/SLSKPROTOCOL.html>
 - Telethon: <https://docs.telethon.dev/> · Descarga en MTProto (alineado de offsets): <https://core.telegram.org/api/files>
-- qasync: <https://github.com/CabbageDevelopment/qasync> · FTS5: <https://www.sqlite.org/fts5.html>
+- PyGObject: <https://pygobject.gnome.org> · libadwaita: <https://gnome.pages.gitlab.gnome.org/libadwaita/doc/> · FTS5: <https://www.sqlite.org/fts5.html>
 
 ---
 
@@ -712,3 +714,4 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 - 2026-12-17 — Fase 4 completa (4.1–4.5). Hub: `hub/config.py` (nuevo, `HubConfig`), `users.py` (argon2id en `to_thread`, nombre `[A-Za-z0-9_.-]{3,24}`, usuario inexistente iguala tiempos con un hash ficticio), `ratelimit.py` (token bucket; búsquedas 1/2 s, browse 1/5 s, connect 5/s, general 50/s, reincidencia → desconexión), `server.py` (sesión única, cola de salida por sesión, watchdog de inactividad, tokens de search/browse/connect con caducidad de 60 s, IP real vía `X-Forwarded-For` solo si la conexión viene de `trusted_proxy`, usando el último elemento), `relay.py` (empareja por `tok` y rol D/U, el hub autoriza el token al enviar `relay_in` y vale para un solo par, límite de bytes/s compartido por par, máx. de pares, espera de 15 s al segundo extremo, corte por inactividad de 300 s, solo contadores), `main.py` (`tgshare-hub`, flags + TOML). Cliente: `net/hub_client.py` (`HubClient`: login, reconexión con espera 1, 2, 4… máx. 60 s —no reintenta si el login es rechazado—, ping cada 30 s y corte tras 90 s sin oír nada, responde `search_in` con el índice local usando las mismas rutas que el árbol y `browse_in` con el listado empaquetado —recortado si pasa de 4 MiB—, valida y descomprime con tope los listados ajenos, ignora usuarios de `ignored_users`, envía `status` al conectar y al cambiar el índice, `on_message()` para que el conector de la fase 5 reciba `connect_info`/`reverse_in`/`relay_in`), eventos `HubStatus/HubError/SearchResults/BrowseResult`, `ShareTree.item_by_id`, `db.list_ignored/set_ignored`. Protocolo: `tok` 1–64 y nombres ≤24 validados en `protocol.py`; búsqueda vacía rechazada. 312 tests pasan (hub y clientes en proceso, `ruff` limpio); los 4 criterios de 4.5 están en `test_hub_client.py::test_acceptance_search_browse_login_ratelimit` y `test_wrong_password_is_rejected`. **Correcciones/decisiones:** (a) `max_size` del WebSocket = 4 MiB + 64 KiB, no 4 MiB exactos, para que quepa un `data` de 4 MiB con su JSON; (b) `reverse`/`relay` solo los acepta el que hizo `connect`; (c) el hub añade los `error` `bad_token`, `bad_target`, `no_listener`, `protocol`; (d) al desconectar a un cliente maleducado el hub descarta su cola y corta a los 2 s aunque no lea (esperar el cierre limpio colgaba la sesión); (e) hay `ping`/`pong` en ambos sentidos a nivel de aplicación y se desactivan los de WebSocket (`ping_interval=None`). **Pendiente para producción:** TLS lo termina Caddy (Fase 8.2); aún no hay comando para banear usuarios fuera de `UserStore.set_banned`.
 - 2026-12-17 — **Decisión del usuario sobre la GUI:** la Fase 6 se hará con **GTK4 + libadwaita (PyGObject)** para Linux y Windows, no con PySide6 (D5 reescrita arriba). Afecta a las tareas 6.x, a 8.1 (empaquetado) y al grupo `gui` de `pyproject.toml` (hoy aún lista PySide6 y qasync; cambiarlo al empezar la Fase 6, y valorar cómo se instala GTK en Windows: MSYS2/gvsbuild, no `pip`). El núcleo no cambia.
 - 2026-12-17 — Fase 5 completa (5.1–5.5). **5.1** `net/peer_listener.py` (`PeerListener`: registro de avisos del hub con caducidad de 60 s, `handle_connection` valida `hello` —versión, token y usuario— y entrega la conexión a la capa de subidas o, en modo inverso, a la descarga que esperaba; sirve igual para el listener TCP y para conexiones abiertas hacia el relay) y `net/connector.py` (`Connector.connect(user, modes)` → `PeerConn(reader, writer, mode)`: directa si el puerto anunciado es >0, inversa si nosotros escuchamos, relay; atiende `connect_in`/`reverse_in`/`relay_in`; falla rápido si el relay está desactivado). **5.2** `transfers/uploads.py` (`UploadManager.serve`: ignorados, validación de id contra lo visible, cola FIFO con huecos globales y 1 por usuario, expiración a los 180 s, límite diario persistido en `meta` como `tg_bytes:<fecha UTC>` y contado con el nuevo `Streamer.on_telegram_bytes` —lo servido desde caché no gasta cuota—, límite de velocidad, `slots_free()`/`queue_len()` para el hub, eventos `TransferUpdate` y `DailyLimitReached`) y `transfers/throttle.py`. **5.3** `transfers/downloads.py` (`DownloadManager`: enqueue con ruta confinada y nombre único, hueco local solo mientras se conecta/transfiere, `queued_remote` con reintento, reanudación desde el tamaño real del `.part`, verificación de tamaño y sha256, pausa/reanudar/cancelar, persistencia en `downloads`, `wait()` para tests/CLI) y en `db.py`: `add/get/list/update_download`, `find_active_download`, `local_path_taken`. **5.4** `net/upnp.py` (`UpnpMapper`: descubre IGD con `async-upnp-client`, concesión de 1 h con caída a permanente, renovación a mitad de concesión, cierra el mapeo al salir, nunca lanza; estados `upnp|failed|disabled|no_listener`; **no** afirma «puerto abierto: sí» porque no es verificable desde dentro). **5.5** borrados `index.py`, `node.py`, `tg.py`, `test_local.py` y su exclusión de ruff. 363 tests pasan, `ruff` limpio. Aceptación: modos directa/inversa/relay en `test_peers.py` (inversa = U anuncia un puerto sin nadie; relay = ambos con `port=0`); `max_uploads=1` con dos descargadores en `test_uploads.py::test_one_slot…` y `test_downloads.py::test_second_downloader…` (queued pos=1 y termina después); extremo a extremo hub + 2 clientes con fake en `test_downloads.py::test_acceptance_search_download_cut_at_40_percent_resume` (buscar → 5 MB → corte al 40 % → reanuda desde el offset → bytes y sha256 idénticos) y `test_request_for_an_id_of_an_unshared_chat_is_denied`. **Cambios y decisiones:** (a) el hub envía `connect_in` a U **antes** que `connect_info` a D y U tolera hasta 3 s de retraso del aviso; (b) un usuario con una subida activa que pide otra queda en cola (1 por usuario); (c) tras `denied` la descarga falla de inmediato, pero un corte de red se reintenta solo (`max_attempts`); (d) `tests/nodeutil.py` monta un nodo completo en proceso: **no existe todavía `client/core.py` (`App`)**: lo necesitará la GUI y debe hacer ese mismo montaje (listener → hub client con `peer_port` → conector → subidas/descargas → UPnP con ese puerto); (e) aviso para `App`: llamar a `UploadManager.load_usage()` al arrancar y a `FileCache.cleanup()`. **Pendiente manual (necesita red real):** UPnP contra un router de verdad, y las pruebas con cuenta de Telegram de 1.4, 2.4 y 3.3.
+- 2026-12-17 — **Fase 6 escrita, SIN verificar en pantalla** (6.1–6.8 quedan sin marcar). En esta máquina (Windows 11, Python 3.14) no hay GTK4/libadwaita/PyGObject y `pip` no puede construirlo, así que la GUI solo se ha comprobado con `compileall` y ruff; el arranque sin GTK imprime cómo instalarlo (exit 2). Hecho y **probado** (377 tests, ruff limpio): `core.App` (`client/core.py`, mismo cableado que `tests/nodeutil.py` + login de Telegram, UPnP, ajustes en caliente, `connect_hub`/`disconnect_hub`; `tests/test_core.py`: 2 instancias contra un hub en proceso eligen chats, indexan, buscan y descargan), eventos nuevos `TelegramStatus` y `PortStatus`, y la lógica de la GUI sin GTK (`gui/models.py`, `bridge.py`, `context.py`; `tests/test_gui_models.py`). Escrito y **sin ejecutar**: `gui/{app,main_window,wizard,chat_selector,shared_tab,search_tab,browse_tab,transfers_tab,settings_dialog,widgets,tray}.py` (GTK ≥ 4.10, libadwaita ≥ 1.4; `Adw.MessageDialog`/`PreferencesWindow` están deprecados en libadwaita 1.6 pero funcionan). Decisiones: el núcleo va en un hilo asyncio y la GUI recibe los eventos por `GLib.idle_add` (en vez de `GLibEventLoopPolicy`); la contraseña de la cuenta tgshare no se guarda, así que en cada arranque se pide en el asistente (pendiente: guardarla en el llavero del sistema con `keyring`); aviso de grupo privado = primera vez que se marca un grupo/supergrupo, recordado en `meta.private_warning_seen`; `pyproject.toml`: `gui = PyGObject`, nuevo extra `tray` (pystray + Pillow), E501 ignorado en `gui/`. **Pendiente para cerrar la fase:** instalar GTK (Linux: paquetes `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1`; Windows: MSYS2 UCRT64 o gvsbuild), ejecutar `tgshare-gui --data-dir A` y `--data-dir B` contra un hub local y la prueba de aceptación de la fase; es probable que haya errores de la API de GTK que solo salgan al ejecutar.

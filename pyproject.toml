@@ -18,7 +18,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = ["PySide6>=6.6", "qasync>=0.27"]
+gui = ["PyGObject>=3.50"]  # en Windows se instala con MSYS2/gvsbuild, ver PLAN.md 8.1
+tray = ["pystray>=0.19", "Pillow>=10"]  # bandeja del sistema (opcional)
 hub = ["argon2-cffi>=23"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff"]
 
@@ -47,4 +48,5 @@ select = ["E", "F", "I", "UP", "B", "ASYNC"]
 ignore = ["ASYNC240"]  # stat/exists/unlink sobre archivos locales: coste despreciable
 
 [tool.ruff.lint.per-file-ignores]
+"tgshare/client/gui/*" = ["E501"]  # código de construcción de widgets
 "tests/*" = ["ASYNC109", "ASYNC110"]  # los helpers de test llevan `timeout` y sondean con sleep

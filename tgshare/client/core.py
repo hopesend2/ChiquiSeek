@@ -1,1 +1,305 @@
-"""Clase App: arranca y conecta todos los servicios."""
+"""`App`: crea y conecta todos los servicios del cliente (PLAN.md 7.10). Sin ningún toolkit gráfico.
+
+La GUI (y los tests) solo hablan con esta clase y con el `EventBus`. Es la misma conexión de piezas que
+`tests/nodeutil.py::make_pnode`, más el login de Telegram, UPnP y el guardado de la configuración.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+from typing import Any
+
+from .config import Config, Paths, save_config
+from .db import Database
+from .events import EventBus, PortStatus, SharesChanged, TelegramStatus
+from .net.connector import Connector
+from .net.hub_client import HubClient, LoginRejected
+from .net.peer_listener import PeerListener
+from .net.upnp import UpnpMapper
+from .shares.export import export_items
+from .shares.indexer import Indexer
+from .shares.live_sync import LiveSync
+from .shares.tree import ShareTree
+from .telegram.source import NeedPassword, TelegramSource, TelegramUnavailable
+from .transfers.cache import FileCache
+from .transfers.downloads import DownloadManager
+from .transfers.streamer import Streamer
+from .transfers.uploads import UploadManager
+
+log = logging.getLogger(__name__)
+
+GB = 1024**3
+
+
+class App:
+    def __init__(self, paths: Paths, cfg: Config, source_factory, bus: EventBus | None = None, *,
+                 hub_backoff: tuple[float, float] = (1.0, 60.0), upnp_factory=UpnpMapper):
+        self.paths, self.cfg, self.bus = paths, cfg, bus or EventBus()
+        self._source_factory = source_factory
+        self._hub_backoff = hub_backoff
+        self._upnp_factory = upnp_factory
+        self.db: Database | None = None
+        self.source: TelegramSource | None = None
+        self.tree: ShareTree | None = None
+        self.cache: FileCache | None = None
+        self.streamer: Streamer | None = None
+        self.uploads: UploadManager | None = None
+        self.listener: PeerListener | None = None
+        self.upnp: UpnpMapper | None = None
+        self.indexer: Indexer | None = None
+        self.live: LiveSync | None = None
+        self.hub: HubClient | None = None
+        self.connector: Connector | None = None
+        self.downloads: DownloadManager | None = None
+        self.tg_state = "no_api"
+        self._live_started = False
+        self._tasks: set[asyncio.Task] = set()
+
+    # ───────────── ciclo de vida ─────────────
+    async def start(self) -> None:
+        self.paths.ensure()
+        self.db = await Database.open(self.paths.db)
+        self.tree = ShareTree(self.db, self.bus)
+        self.cache = FileCache(self.paths.cache, self.cfg.cache_max_gb * GB)
+        self.cache.cleanup()
+        self.uploads = UploadManager(
+            self.db, _NoStreamer(self.cache), self.bus, max_uploads=self.cfg.max_uploads,
+            daily_limit_bytes=self.cfg.tg_daily_limit_gb * GB, speed_kbps=self.cfg.upload_speed_kbps)
+        await self.uploads.load_usage()
+        self.listener = PeerListener(self.uploads.serve)
+        await self.listener.start("0.0.0.0", self.cfg.peer_port)
+        self.upnp = self._upnp_factory(
+            self.listener.port, enabled=self.cfg.upnp,
+            on_status=lambda st: self.bus.emit(PortStatus(st, self.listener.port)))
+        self._spawn(self.upnp.open())
+        await self.connect_telegram()
+
+    def _spawn(self, coro) -> None:
+        t = asyncio.ensure_future(coro)
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
+
+    async def stop(self) -> None:
+        for t in list(self._tasks):
+            t.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self.downloads:
+            await self.downloads.stop()
+        if self.connector:
+            await self.connector.close()
+        if self.hub:
+            await self.hub.stop()
+        if self.upnp:
+            await self.upnp.close()
+        if self.listener:
+            await self.listener.stop()
+        if self.source:
+            try:
+                await self.source.disconnect()
+            except Exception:
+                log.exception("al desconectar Telegram")
+        if self.uploads:
+            await self.uploads._save_usage()
+        if self.db:
+            await self.db.close()
+
+    # ───────────── Telegram ─────────────
+    def _set_tg(self, state: str, reason: str | None = None) -> None:
+        self.tg_state = state
+        self.bus.emit(TelegramStatus(state, reason))
+
+    def set_api(self, api_id: int, api_hash: str) -> None:
+        self.cfg.api_id, self.cfg.api_hash = api_id, api_hash
+        save_config(self.paths, self.cfg)
+
+    async def connect_telegram(self) -> str:
+        """Conecta con Telegram si hay api_id/hash; devuelve tg_state."""
+        if not self.cfg.api_id or not self.cfg.api_hash:
+            self._set_tg("no_api")
+            return self.tg_state
+        if self.source is None:
+            self.source = self._source_factory(self.paths, self.cfg)
+            self.streamer = Streamer(self.source, self.cache, self.db, self.bus)
+            self.uploads.streamer = self.streamer
+            self.streamer.on_telegram_bytes = self.uploads._count_bytes
+            self.indexer = Indexer(self.db, self.source, self.bus)
+            self.live = LiveSync(self.db, self.source, self.bus)
+        try:
+            await self.source.connect()
+            if await self.source.is_authorized():
+                await self._tg_ready()
+            else:
+                self._set_tg("need_login")
+        except TelegramUnavailable as e:
+            self._set_tg("offline", str(e))
+        return self.tg_state
+
+    async def send_code(self, phone: str) -> None:
+        await self.source.send_code(phone)
+
+    async def sign_in(self, phone: str, code: str) -> str:
+        """Devuelve 'connected' o 'need_password'. Lanza BadCode."""
+        try:
+            await self.source.sign_in(phone, code)
+        except NeedPassword:
+            return "need_password"
+        await self._tg_ready()
+        return "connected"
+
+    async def sign_in_password(self, password: str) -> None:
+        await self.source.sign_in_password(password)  # BadPassword si no es
+        await self._tg_ready()
+
+    async def _tg_ready(self) -> None:
+        if not self._live_started:
+            self.live.start()
+            self._live_started = True
+        self._set_tg("connected")
+        try:
+            await self.indexer.refresh_chats()
+        except TelegramUnavailable as e:
+            self._set_tg("offline", str(e))
+            return
+        self.bus.emit(SharesChanged())
+
+    async def list_chats(self) -> list[Any]:
+        """Chats del usuario (refresca desde Telegram si hay sesión; si no, los últimos conocidos)."""
+        if self.tg_state == "connected":
+            await self.indexer.refresh_chats()
+        return await self.db.list_chats()
+
+    # ───────────── compartidos e indexado ─────────────
+    async def set_chat_shared(self, chat_id: int, shared: bool, alias: str | None = None,
+                              types: list[str] | None = None) -> None:
+        await self.db.set_shared(chat_id, shared, alias=alias, types=types)
+        self.bus.emit(SharesChanged(chat_id))
+
+    async def apply_selection(self, selection: dict[int, tuple[bool, str | None, list[str] | None]]) -> None:
+        """«Guardar e indexar»: aplica todos los cambios del selector y lanza el indexado en segundo plano."""
+        for chat_id, (shared, alias, types) in selection.items():
+            await self.set_chat_shared(chat_id, shared, alias, types)
+        self.reindex()
+
+    def reindex(self) -> None:
+        """Indexa (de forma incremental) todos los chats compartidos, en segundo plano."""
+        if self.indexer is None or self.tg_state != "connected":
+            return
+
+        async def run() -> None:
+            try:
+                await self.indexer.index_all()
+            except TelegramUnavailable as e:
+                self._set_tg("offline", str(e))
+
+        self._spawn(run())
+
+    async def export(self, path: Path | str, fmt: str | None = None) -> int:
+        items = await self.tree.items()
+        await export_items(items, path, fmt)
+        return len(items)
+
+    # ───────────── red tgshare ─────────────
+    async def connect_hub(self, username: str, password: str, register: bool = False,
+                          timeout: float = 10.0) -> None:  # noqa: ASYNC109
+        """Entra (o se registra) en el hub. Lanza LoginRejected(reason) o TimeoutError."""
+        await self.disconnect_hub()
+        hub = HubClient(self.cfg.hub_url, username, password, self.db, self.tree, self.bus,
+                        peer_port=self.listener.port, register=register, slots=self.uploads.slots_free,
+                        queue=self.uploads.queue_len, backoff=self._hub_backoff)
+        connector = Connector(hub, self.listener)
+        hub.start()
+        try:
+            await hub.wait_connected(timeout)
+        except (LoginRejected, TimeoutError):
+            await connector.close()
+            await hub.stop()
+            raise
+        self.hub, self.connector = hub, connector
+        self.downloads = DownloadManager(
+            self.db, connector.connect, self.paths.download_dir(self.cfg), self.bus,
+            max_downloads=self.cfg.max_downloads, speed_kbps=self.cfg.download_speed_kbps)
+        await self.downloads.start()
+        self.cfg.username = hub.user or username
+        save_config(self.paths, self.cfg)
+
+    async def disconnect_hub(self) -> None:
+        if self.downloads:
+            await self.downloads.stop()
+            self.downloads = None
+        if self.connector:
+            await self.connector.close()
+            self.connector = None
+        if self.hub:
+            await self.hub.stop()
+            self.hub = None
+
+    def _need_hub(self) -> HubClient:
+        if self.hub is None:
+            raise ConnectionError("sin conexión con el hub")
+        return self.hub
+
+    async def search(self, q: str) -> str:
+        return await self._need_hub().search(q)
+
+    async def browse(self, user: str) -> str:
+        return await self._need_hub().browse(user)
+
+    async def download(self, user: str, item: dict) -> int:
+        if self.downloads is None:
+            raise ConnectionError("sin conexión con el hub")
+        return await self.downloads.enqueue(user, item)
+
+    async def download_many(self, user: str, items: list[dict]) -> list[int]:
+        return [await self.download(user, it) for it in items]
+
+    async def pause(self, did: int) -> None:
+        await self.downloads.pause(did)
+
+    async def resume(self, did: int) -> None:
+        await self.downloads.resume(did)
+
+    async def cancel(self, did: int) -> None:
+        await self.downloads.cancel(did)
+
+    async def set_ignored(self, user: str, ignored: bool = True) -> None:
+        await self.db.set_ignored(user, ignored)
+
+    # ───────────── ajustes ─────────────
+    async def apply_settings(self, new: Config) -> bool:
+        """Guarda la configuración y aplica en caliente lo que se puede. Devuelve True si hace falta reiniciar
+        (puerto, hub o carpeta de caché)."""
+        old = self.cfg
+        restart = (new.peer_port != old.peer_port or new.hub_url != old.hub_url or new.upnp != old.upnp
+                   or new.cache_max_gb != old.cache_max_gb)
+        self.cfg = new
+        save_config(self.paths, new)
+        if self.uploads:
+            self.uploads.max_uploads = new.max_uploads
+            self.uploads.daily_limit = new.tg_daily_limit_gb * GB
+            self.uploads.limiter.rate = new.upload_speed_kbps * 1024
+        if self.downloads:
+            self.downloads.limiter.rate = new.download_speed_kbps * 1024
+            self.downloads.dir = self.paths.download_dir(new)
+        return restart
+
+    async def status(self) -> dict[str, Any]:
+        t = await self.tree.totals()
+        return {"hub": bool(self.hub and self.hub.connected.is_set()), "telegram": self.tg_state,
+                "port": self.listener.port if self.listener else 0,
+                "upnp": self.upnp.status if self.upnp else "disabled", "files": t.files}
+
+
+class _NoStreamer:
+    """Relleno hasta que haya sesión de Telegram: las peticiones de archivo fallan como FileGone."""
+
+    on_telegram_bytes = None
+
+    def __init__(self, cache: FileCache):
+        self.cache = cache
+
+    async def read(self, row, offset: int = 0):
+        from .telegram.source import FileGone
+
+        raise FileGone(row["key"])
+        yield b""  # pragma: no cover

@@ -1,0 +1,139 @@
+# ruff: noqa: E501
+"""Lógica de la GUI sin GTK: modelos y puente asyncio."""
+from __future__ import annotations
+
+import asyncio
+import queue
+import threading
+
+from tgshare.client.events import EventBus, SearchResults, TransferUpdate
+from tgshare.client.gui.bridge import AsyncBridge
+from tgshare.client.gui.models import (
+    ChatSelectorModel,
+    SearchModel,
+    TransfersModel,
+    collect_files,
+    format_speed,
+    tree_rows,
+)
+from tgshare.client.shares.tree import build_tree
+
+
+def item(i, path, size=1000, kind="audio", dur=60):
+    return {"id": i, "path": path, "size": size, "kind": kind, "dur": dur}
+
+
+def test_transferencias_progreso_y_botones():
+    m = TransfersModel()
+    row, new = m.apply(TransferUpdate("down", 1, "ana", "a.mp3", 200, 50, "transferring", 2048.0, mode="direct"))
+    assert new and row.percent == 25 and row.can_pause and not row.can_resume
+    assert row.cells()[5] == "Transfiriendo · directo" and row.cells()[6] == "2,0 KB/s"
+    row, new = m.apply(TransferUpdate("down", 1, "ana", "a.mp3", 200, 50, "paused"))
+    assert not new and row.can_resume and row.mode == "direct"  # el modo se recuerda
+    row, _ = m.apply(TransferUpdate("down", 1, "ana", "a.mp3", 200, 200, "done"))
+    assert row.percent == 100 and not row.can_cancel
+    up, _ = m.apply(TransferUpdate("up", 1, "bob", "b", 0, 0, "queued_remote", pos=3))
+    assert not up.can_pause and up.percent == 0 and "puesto 3" in up.state_text
+    assert [r.direction for r in m.ordered()] == ["down", "up"]
+    m.clear_finished()
+    assert ("down", 1) not in m.rows
+
+
+def test_speed():
+    assert format_speed(0) == ""
+
+
+def test_busqueda_filtros():
+    sm = SearchModel("t", "tema")
+    sm.add(SearchResults("t", "ana", [item(1, "Música/Audio/a.mp3", 5_000_000), item(2, "Vídeos/Vídeo/v.mp4", 50, "video")], 2, 0))
+    sm.add(SearchResults("t", "bob", [item(3, "X/Y/z.mp3", 10)], 0, 4))
+    assert len(sm.visible()) == 3 and sm.rows[0].folder == "Música/Audio" and sm.rows[0].name == "a.mp3"
+    sm.min_size = 100
+    assert [r.user for r in sm.visible()] == ["ana"]
+    sm.min_size, sm.kind = 0, "audio"
+    assert [r.name for r in sm.visible()] == ["a.mp3", "z.mp3"]
+    assert sm.rows[2].cells()[5:] == ["0", "4"]
+
+
+def test_arbol_y_descarga_de_carpeta():
+    root = build_tree([item(1, "A/Audio/b.mp3"), item(2, "A/Audio/a.mp3"), item(3, "A/Vídeo/c.mp4")])
+    (a, cells), = tree_rows(root)
+    assert cells == ["A", "3 archivos", ""]
+    assert [it["id"] for it in collect_files(a)] == [2, 1, 3]
+    audio = a.children["Audio"]
+    assert [c[1][0] for c in tree_rows(audio)] == ["a.mp3", "b.mp3"]
+
+
+def row(**kw):
+    base = dict(chat_id=1, title="Música", kind="channel", protected=0, shared=0, alias=None,
+                types="document,audio,video", available=1)
+    return {**base, **kw}
+
+
+def test_selector_chats():
+    m = ChatSelectorModel([row(), row(chat_id=2, title="Familia", kind="supergroup"),
+                           row(chat_id=3, title="Secreto", protected=1), row(chat_id=4, title="Viejo", available=0)])
+    e1, e2, e3, e4 = m.edits
+    assert not m.set_shared(e3, True) and not m.set_shared(e4, True)
+    assert e3.tooltip and e4.tooltip and not e1.tooltip
+    assert m.needs_warning(e2) and not m.needs_warning(e1)
+    assert m.set_shared(e1, True)
+    e1.alias = " Mis canciones "
+    e1.toggle_type("video")
+    e1.toggle_type("photo")
+    assert e1.types_text == "Documentos, Audio, Fotos"
+    assert m.changes() == {1: (True, "Mis canciones", ["document", "audio", "photo"])}
+    m.filter = "famil"
+    assert [e.chat_id for e in m.visible()] == [2]
+    m.warned = True
+    assert not m.needs_warning(e2)
+    for t in ("document", "audio", "photo"):  # no se puede quedar sin tipos
+        e1.toggle_type(t)
+    assert e1.types == ("photo",)
+
+
+async def test_bridge_entrega_en_el_hilo_de_la_gui():
+    ui: queue.Queue = queue.Queue()
+    gui_thread = threading.current_thread()
+    bridge = AsyncBridge(ui.put)
+    bridge.start()
+    try:
+        out = []
+
+        async def work():
+            assert threading.current_thread() is not gui_thread
+            return 42
+
+        bridge.submit(work(), out.append)
+        bus = EventBus()
+        bridge.on(bus, SearchResults, out.append)
+        bridge.run_sync(_emit(bus))
+        bridge.submit(_boom(), err=out.append)
+        for _ in range(3):
+            ui.get(timeout=2)()  # lo que ejecutaría el bucle de GTK
+        assert 42 in out
+        assert any(isinstance(o, SearchResults) for o in out)
+        assert any(isinstance(o, ValueError) for o in out)
+        assert threading.current_thread() is gui_thread
+    finally:
+        await asyncio.to_thread(bridge.stop)
+
+
+async def _emit(bus):
+    bus.emit(SearchResults("t", "u", [], 0, 0))
+
+
+async def _boom():
+    raise ValueError("x")
+
+
+def test_textos_de_error():
+    from tgshare.client.gui.context import error_text
+    from tgshare.client.net.connector import PeerOffline
+    from tgshare.client.net.hub_client import LoginRejected
+    from tgshare.client.telegram.source import BadCode
+
+    assert "ya existe" in error_text(LoginRejected("taken"))
+    assert "incorrecto" in error_text(BadCode())
+    assert "ana" in error_text(PeerOffline("ana"))
+    assert "hub" in error_text(TimeoutError())

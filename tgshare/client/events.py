@@ -84,6 +84,18 @@ class TransferUpdate:
 
 
 @dataclass
+class TelegramStatus:
+    state: str  # no_api | need_login | connected | offline
+    reason: str | None = None
+
+
+@dataclass
+class PortStatus:
+    status: str  # upnp | failed | disabled | no_listener
+    port: int = 0
+
+
+@dataclass
 class DailyLimitReached:
     used: int
     limit: int
