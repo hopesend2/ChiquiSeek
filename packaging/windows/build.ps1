@@ -13,7 +13,7 @@ if (-not (Test-Path "$ucrt\bin\python.exe") -and -not (Test-Path "$msys\usr\bin\
 }
 
 Write-Host "== Paquetes de MSYS2 (GTK4, libadwaita, Python, PyGObject, Pillow)"
-& "$msys\usr\bin\bash.exe" -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-gobject mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-pillow mingw-w64-ucrt-x86_64-python-cffi mingw-w64-ucrt-x86_64-python-aiosqlite mingw-w64-ucrt-x86_64-python-cryptography mingw-w64-ucrt-x86_64-python-platformdirs mingw-w64-ucrt-x86_64-python-tomli-w mingw-w64-ucrt-x86_64-python-websockets mingw-w64-ucrt-x86_64-gcc make"
+& "$msys\usr\bin\bash.exe" -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-gobject mingw-w64-ucrt-x86_64-python-pydantic mingw-w64-ucrt-x86_64-python-pydantic-settings mingw-w64-ucrt-x86_64-python-aiofiles mingw-w64-ucrt-x86_64-python-mutagen mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-pillow mingw-w64-ucrt-x86_64-python-cffi mingw-w64-ucrt-x86_64-python-aiosqlite mingw-w64-ucrt-x86_64-python-cryptography mingw-w64-ucrt-x86_64-python-platformdirs mingw-w64-ucrt-x86_64-python-tomli-w mingw-w64-ucrt-x86_64-python-websockets mingw-w64-ucrt-x86_64-gcc make"
 
 $env:PATH = "$ucrt\bin;$env:PATH"
 $venv = "$root\build\venv"
@@ -23,6 +23,7 @@ if (-not (Test-Path "$venv\bin\python.exe")) {
 $py = "$venv\bin\python.exe"
 Write-Host "== Dependencias de Python"
 & $py -m pip install --quiet telethon async-upnp-client pyaes rsa pystray pyinstaller
+& $py -m pip install --quiet --no-deps "aioslsk>=1.7.3,<1.8"
 & $py -m pip install --quiet --no-deps $root
 
 Write-Host "== Iconos"

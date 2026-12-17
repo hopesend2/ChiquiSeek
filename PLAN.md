@@ -742,14 +742,14 @@ Documentación: <https://aioslsk.readthedocs.io>, protocolo: <https://nicotine-p
   `pydantic>=2.12`, `pydantic-settings`, `types-aiofiles`. Python ≥ 3.11, < 3.16.
 - `CLIENT_VERSION = 175`, `MINOR_VERSION = 1` (`client.py`); `client.login(minor_version=…)` permite cambiarlo.
 
-- [ ] **11.0 Licencia y dependencia.** `LICENSE` con el texto completo de la GPL-3.0; `pyproject.toml`:
+- [x] **11.0 Licencia y dependencia.** `LICENSE` con el texto completo de la GPL-3.0; `pyproject.toml`:
   `license = "GPL-3.0-or-later"` y dependencia `aioslsk>=1.7.3,<1.8` (fijada porque 11.3 copia un método interno); `pip install -e .[dev,gui,hub]` y comprobar
   que los 480 tests siguen pasando. Añadir aioslsk y sus dependencias al venv de MSYS2 (`E:\tmp\gtkvenv`), a
   `packaging/windows/tgshare.spec` (si PyInstaller no las encuentra solas: `hiddenimports` de `aioslsk`,
   `pydantic`, `mutagen`, `aiofiles`) y a la lista de pip de `packaging/linux/io.github.tgshare.yaml`.
   **Aceptación:** `python -c "import aioslsk"` en los dos venvs; tests verdes.
 
-- [ ] **11.1 Configuración.** En `Config`: `slsk_enabled: bool = False`, `slsk_username: str = ""`,
+- [x] **11.1 Configuración.** En `Config`: `slsk_enabled: bool = False`, `slsk_username: str = ""`,
   `slsk_port: int = 0` (0 = elegir uno libre al arrancar **y guardarlo**, porque Soulseek anuncia el puerto al
   servidor; no reutilizar `peer_port`), `slsk_server: str = "server.slsknet.org:2416"` (solo en `config.toml`, no en
   la GUI). La contraseña **no** se guarda (igual que la de tgshare: se pide al arrancar). Comprobar que
@@ -757,7 +757,7 @@ Documentación: <https://aioslsk.readthedocs.io>, protocolo: <https://nicotine-p
   aunque se pida DEBUG (igual que se hizo con websockets/telethon; aioslsk puede volcar el mensaje de login).
   **Aceptación:** test de ida y vuelta de la config y test de que `password` no aparece en el log.
 
-- [ ] **11.2 `slsk/shares.py` — `DbSharesManager(SharesManager)`.** Los compartidos de Soulseek salen de **nuestra
+- [x] **11.2 `slsk/shares.py` — `DbSharesManager(SharesManager)`.** Los compartidos de Soulseek salen de **nuestra
   BD**, no de escanear el disco (una sola fuente de verdad; así respeta `chats.types`, chats protegidos y borrados):
   - `async rebuild()`: `items = await tree.items()` (las mismas rutas que «Explorar») → un `SharedDirectory` por
     carpeta de primer nivel (alias = primer componente de `item["path"]`, saneado: sin `\`, sin `@@`, único; si dos
@@ -781,7 +781,7 @@ Documentación: <https://aioslsk.readthedocs.io>, protocolo: <https://nicotine-p
     dejado de compartir desaparece tras `SharesChanged`; `get_shared_item` de un archivo de Telegram no falla
     aunque no esté en disco y `get_filesize` da el tamaño de la BD; `create_shares_reply(...)` lista ambos.
 
-- [ ] **11.3 `slsk/transfers.py` — subir archivos de Telegram mientras se bajan («poco a poco»).**
+- [x] **11.3 `slsk/transfers.py` — subir archivos de Telegram mientras se bajan («poco a poco»).**
   *(Idea del usuario: Telegram entrega los archivos por trozos, así que se van reenviando al que descarga según
   llegan, sin esperar a tener el archivo entero. Es lo mismo que ya hace la red tgshare, D4.)*
   - Adaptador `StreamReaderFile(streamer, row, offset)` con un único método `async read(n) -> bytes`: por dentro
@@ -979,3 +979,7 @@ Documentación: <https://aioslsk.readthedocs.io>, protocolo: <https://nicotine-p
   detalle para que la implemente Sonnet; **sin código todavía**. A propuesta del usuario, los archivos de Telegram se
   suben a Soulseek **a la vez que se bajan** de Telegram, por trozos (11.3: adaptador sobre `Streamer` en lugar de
   bajar el archivo entero antes).
+- 2026-12-17 — **Tarea 11.0: licencia y dependencia.** `LICENSE` (GPL-3.0 completo), `pyproject.toml` con `license = "GPL-3.0-or-later"` y `aioslsk>=1.7.3,<1.8`; añadida a `tgshare.spec` (`collect_submodules("aioslsk")` + pydantic/mutagen/aiofiles), al manifiesto Flatpak y a `build.ps1`. `.venv`: 480 tests verdes. **Nota para MSYS2 (`E:\tmp\gtkvenv`, Python 3.14):** `pip install aioslsk` falla porque `pydantic-core` no tiene wheel y exige Rust; se resuelve con `pacman -S mingw-w64-ucrt-x86_64-python-pydantic{,-settings} -python-aiofiles -python-mutagen` y luego `pip install --no-deps aioslsk`. `build.ps1` ya hace lo mismo (pacman + `--no-deps`; sin probar la reconstrucción completa, se hará en 11.7).
+- 2026-12-17 — **Tarea 11.1: configuración de Soulseek.** `Config` con `slsk_enabled`, `slsk_username`, `slsk_port` (0 = libre; lo elige y guarda `SlskNet` en 11.4), `slsk_server`; la contraseña no se guarda. `logfilter`: `md5hash` pasa a ser clave secreta y el logger `aioslsk` no baja de INFO. Tests en `test_config.py`.
+- 2026-12-17 — **Tarea 11.2: `slsk/shares.py` (`DbSharesManager`).** Hecho según el plan, con tres desviaciones: (1) `TgSharedItem` y los items locales heredan de `DbSharedItem` (lleva `file_id`, `key`, `size` y `local_path`; para los locales `get_absolute_path()` es la ruta real de `files.path`, porque `build_items` puede renombrar duplicados y la ruta del árbol ya no coincidiría con la del disco); (2) **aioslsk 1.7.3 calcula el tamaño de cada resultado y de cada listado con `os.path.getsize` y descarta el item si falla** (le pasaría a todos los de Telegram), así que `slsk/shares.py` sustituye `aioslsk.shares.utils.convert_item_to_file_data` por una versión que usa el tamaño de la BD para `TgSharedItem` (idempotente, delega en la original para los locales; **revisar si se sube de versión**); (3) `get_shared_item_cache` usa un diccionario `ruta remota → item` (la versión de aioslsk recorre todos los items en cada petición). La duración sale como atributo 1. `refresh_ignored()` carga los usuarios ignorados (se llama en cada `rebuild`; 11.5 debe llamarlo también al ignorar/dejar de ignorar). **Medido con 200 000 archivos** (`tests/load/slsk_shares_scale.py`, Windows 11): reconstrucción 8,7 s (bloquea el bucle de eventos ese tiempo), pico 680 MiB (79 antes), búsqueda 144 ms, listado completo 2,8 s. 9 tests nuevos en `tests/test_slsk_shares.py`; 491 en total, `ruff` limpio.
+- 2026-12-17 — **Tarea 11.3: `slsk/transfers.py`.** `StreamReaderFile` (adaptador `read(n)` sobre `Streamer.read`) y `TgTransferManager._upload_file` (copia de la de aioslsk 1.7.3 con la apertura cambiada; los archivos locales van por `super()`). Errores: `FileGone`/archivo borrado → `FILE_NOT_SHARED` (+ `PeerUploadFailed`); `TelegramUnavailable`/`FloodWait`/`OSError`/límite diario → `FILE_READ_ERROR` (el límite emite `DailyLimitReached`). El límite se comprueba antes (si no está en caché) y por trozo, y **solo cuenta si el trozo salió de Telegram** (uno de la caché nunca corta). `UploadManager` gana `used_now()` y `flush_usage()` (se guarda el contador al terminar cada subida). El constructor es `TgTransferManager(*args_de_aioslsk, db, streamer, uploads, bus)`; lo cablea 11.4. El hash de la copia está en `UPSTREAM_UPLOAD_FILE_SHA256` (test `test_upload_file_copy_matches_upstream`). Pendiente de 11.6: documentar en Ajustes que los huecos de subida de Soulseek (`transfers.limits.upload_slots`) son independientes de los de tgshare. 8 tests en `tests/test_slsk_transfers.py`: el primer byte sale antes de que Telegram entregue el archivo entero, bytes/sha256 idénticos, reanudación con offset 1 MiB+7, 2.ª subida desde caché, límite a mitad, `FileGone`, camino local, adaptador y hash.

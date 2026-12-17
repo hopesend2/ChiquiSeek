@@ -100,6 +100,14 @@ class UploadManager:
             self._unsaved = False
             await self.db.set_meta(f"tg_bytes:{self._day}", self._used)
 
+    def used_now(self) -> int:
+        """Bytes bajados de Telegram hoy, sin tocar la BD (para comprobar el límite por trozo)."""
+        return self._used
+
+    async def flush_usage(self) -> None:
+        """Guarda el contador diario (lo usan también las subidas de la red Soulseek)."""
+        await self._save_usage()
+
     async def used_today(self) -> int:
         if self._day != self._today():
             await self.load_usage()

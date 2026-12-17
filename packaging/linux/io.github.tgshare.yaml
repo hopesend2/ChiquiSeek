@@ -26,7 +26,7 @@ modules:
       build-args:
         - --share=network
     build-commands:
-      - pip3 install --prefix=/app --no-cache-dir telethon async-upnp-client pyaes rsa platformdirs tomli-w aiosqlite "websockets>=12" "cryptography>=42"
+      - pip3 install --prefix=/app --no-cache-dir telethon async-upnp-client pyaes rsa platformdirs tomli-w aiosqlite "websockets>=12" "cryptography>=42" "aioslsk>=1.7.3,<1.8"
 
   - name: tgshare
     buildsystem: simple

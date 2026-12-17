@@ -36,6 +36,11 @@ class Config:
     download_speed_kbps: int = 0
     tg_daily_limit_gb: int = 20
     cache_max_gb: int = 10
+    # Red Soulseek (sin servidor propio; la contraseña no se guarda: se pide al arrancar)
+    slsk_enabled: bool = False
+    slsk_username: str = ""
+    slsk_port: int = 0            # 0 = elegir uno libre al arrancar y guardarlo (se anuncia al servidor)
+    slsk_server: str = "server.slsknet.org:2416"  # solo en config.toml, no en la GUI
     ignored_users: list[str] | None = None
     wish_interval_min: int = 30   # cada cuánto se repiten las búsquedas de la lista de deseos (mín. 5)
 

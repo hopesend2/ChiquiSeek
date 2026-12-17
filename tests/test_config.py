@@ -47,3 +47,35 @@ def test_logging_writes_file_and_hides_secrets(tmp_path):
     for h in list(logging.getLogger().handlers):  # liberar el fichero en Windows
         logging.getLogger().removeHandler(h)
         h.close()
+
+
+def test_slsk_config_roundtrip_and_defaults(tmp_path):
+    paths = Paths(tmp_path)
+    cfg = load_config(paths)
+    assert cfg.slsk_enabled is False and cfg.slsk_port == 0
+    assert cfg.slsk_server == "server.slsknet.org:2416"
+    cfg.slsk_enabled, cfg.slsk_username, cfg.slsk_port = True, "ana_slsk", 51234
+    save_config(paths, cfg)
+    again = load_config(paths)
+    assert (again.slsk_enabled, again.slsk_username, again.slsk_port) == (True, "ana_slsk", 51234)
+    assert "password" not in paths.config.read_text(encoding="utf-8").lower()
+
+
+def test_slsk_password_never_logged(tmp_path):
+    from tgshare.common.logfilter import redact
+
+    line = "Login(username='ana', password='s3cr et', md5hash='abc123', minor_version=1)"
+    out = redact(line)
+    assert "s3cr" not in out and "abc123" not in out and "ana" in out
+    setup_logging(tmp_path / "logs", level=logging.DEBUG, console=False)
+    try:
+        assert logging.getLogger("aioslsk").getEffectiveLevel() >= logging.INFO
+        logging.getLogger("aioslsk").info("send %s", line)
+        for h in logging.getLogger().handlers:
+            h.flush()
+        text = "".join(f.read_text(encoding="utf-8") for f in (tmp_path / "logs").iterdir())
+        assert "s3cr" not in text and "abc123" not in text
+    finally:
+        for h in list(logging.getLogger().handlers):
+            logging.getLogger().removeHandler(h)
+            h.close()

@@ -6,11 +6,11 @@ from PyInstaller.utils.hooks import collect_submodules
 
 root = Path(SPECPATH).parents[1]
 
-hidden = collect_submodules("tgshare") + collect_submodules("telethon") + [
+hidden = collect_submodules("tgshare") + collect_submodules("telethon") + collect_submodules("aioslsk") + [
     "gi.repository.Gtk", "gi.repository.Adw", "gi.repository.Gio", "gi.repository.GLib",
     "gi.repository.GObject", "gi.repository.Gdk", "gi.repository.Pango",
     "pystray._win32", "PIL.Image", "PIL.ImageDraw", "aiosqlite", "websockets.asyncio.client",
-    "async_upnp_client", "pyaes", "rsa",
+    "async_upnp_client", "pyaes", "rsa", "pydantic", "pydantic_settings", "mutagen", "aiofiles",
 ]
 
 # Runtime de GTK (MSYS2 UCRT64). Los hooks de PyInstaller no incluyen Gtk-4.0 de forma fiable, así que se
