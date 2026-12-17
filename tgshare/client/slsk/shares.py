@@ -18,6 +18,7 @@ from aioslsk.shares import utils as _slsk_utils
 from aioslsk.shares.manager import SharesManager
 from aioslsk.shares.model import SharedDirectory, SharedItem
 
+from ...common.names import safe_filename
 from ..events import EventBus, SharesChanged
 from ..shares.tree import ShareTree
 
@@ -176,6 +177,26 @@ class DbSharesManager(SharesManager):
 
     async def scan(self):
         await self.rebuild()
+
+    # ---------- descargas ----------
+    def calculate_download_path(self, remote_path: str) -> tuple[str, str]:
+        """El nombre lo manda el otro extremo: se sanea y el destino queda dentro de `shares.download`."""
+        download_dir = self.get_download_directory()
+        local_dir, filename = super().calculate_download_path(remote_path)
+        try:
+            inside = os.path.commonpath([download_dir, os.path.abspath(local_dir)]) == download_dir
+        except ValueError:  # otra unidad
+            inside = False
+        if not inside:
+            local_dir = download_dir
+        safe = safe_filename(filename)
+        if safe != filename and os.path.exists(os.path.join(local_dir, safe)):
+            stem, ext = os.path.splitext(safe)
+            n = 1
+            while os.path.exists(os.path.join(local_dir, f"{stem} ({n}){ext}")):
+                n += 1
+            safe = f"{stem} ({n}){ext}"
+        return local_dir, safe
 
     # ---------- búsqueda de items ----------
     def get_shared_item_cache(self, remote_path, username=None):

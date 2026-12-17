@@ -1,0 +1,301 @@
+"""`SlskNet`: la red Soulseek como una red más de tgshare (PLAN.md 11.4).
+
+Envuelve un `SoulSeekClient` de aioslsk con nuestros gestores de compartidos y de transferencias, y traduce
+sus eventos a los del `EventBus` de tgshare (con `net="slsk"`). No guarda la contraseña.
+"""
+from __future__ import annotations
+
+import logging
+import socket
+from collections.abc import Callable
+from typing import Any
+
+from aioslsk import events as E
+from aioslsk.client import SoulSeekClient
+from aioslsk.commands import (
+    GetRoomListCommand,
+    JoinRoomCommand,
+    LeaveRoomCommand,
+    PeerGetSharesCommand,
+    PrivateMessageCommand,
+    RoomMessageCommand,
+)
+from aioslsk.exceptions import AuthenticationError
+from aioslsk.settings import Settings
+from aioslsk.transfer.cache import TransferShelveCache
+from aioslsk.transfer.model import Transfer, TransferDirection
+
+from ..config import Config, Paths, save_config
+from ..events import (
+    BrowseResult,
+    EventBus,
+    PmReceived,
+    RoomListEvent,
+    RoomMessage,
+    RoomPresenceEvent,
+    RoomUsersEvent,
+    SearchResults,
+    SlskStatus,
+    TransferUpdate,
+)
+from ..shares.tree import ShareTree
+from . import mapping
+from .shares import DbSharesManager
+from .transfers import TgTransferManager
+
+log = logging.getLogger(__name__)
+
+NET = mapping.NET
+SLSK_ID_BASE = 1_000_000_000  # los ids de transferencia de Soulseek no chocan con `downloads.id`
+
+
+class LoginRejected(Exception):
+    """El servidor de Soulseek rechazó el acceso. `reason` = INVALIDPASS, INVALIDUSERNAME, INVALIDVERSION…"""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("", 0))
+        return s.getsockname()[1]
+
+
+def split_server(spec: str) -> tuple[str, int]:
+    host, _, port = spec.rpartition(":")
+    return (host, int(port)) if host and port.isdigit() else (spec, 2416)
+
+
+class TgSoulSeekClient(SoulSeekClient):
+    """`SoulSeekClient` con los gestores de tgshare (compartidos desde la BD, subidas desde Telegram)."""
+
+    def __init__(self, settings: Settings, *, net: SlskNet, transfer_cache):
+        self._tg = net  # los create_* se llaman desde el constructor base
+        super().__init__(settings, transfer_cache=transfer_cache)
+
+    def create_shares_manager(self, cache, executor_factory=None):
+        n = self._tg
+        return DbSharesManager(
+            self.settings, self.events, self.network, db=n.db, tree=n.tree, bus=n.bus,
+            cache=cache, executor_factory=executor_factory)
+
+    def create_transfer_manager(self, cache):
+        n = self._tg
+        return TgTransferManager(
+            self.settings, self.events, self.users, self.shares, self.network, cache=cache,
+            db=n.db, streamer=n.streamer, uploads=n.uploads, bus=n.bus)
+
+
+ClientFactory = Callable[[Settings, "SlskNet"], Any]
+
+
+class SlskNet:
+    def __init__(self, paths: Paths, cfg: Config, db, tree: ShareTree, bus: EventBus, streamer, uploads,
+                 client_factory: ClientFactory | None = None):
+        self.paths, self.cfg, self.db, self.tree, self.bus = paths, cfg, db, tree, bus
+        self.streamer, self.uploads = streamer, uploads
+        self._factory = client_factory or self._default_factory
+        self.client: Any = None
+        self.user: str | None = None
+        self._by_n: dict[int, Transfer] = {}
+        self._n_of: dict[int, int] = {}  # id(Transfer) -> n
+        self._next = 0
+
+    # ───────────── ciclo de vida ─────────────
+    def build_settings(self, username: str, password: str) -> Settings:
+        cfg = self.cfg
+        if not cfg.slsk_port:  # Soulseek anuncia el puerto al servidor: se elige uno libre y se conserva
+            cfg.slsk_port = free_port()
+            save_config(self.paths, cfg)
+        host, port = split_server(cfg.slsk_server)
+        return Settings(
+            credentials={"username": username, "password": password},
+            network={
+                "server": {"hostname": host, "port": port, "reconnect": {"auto": True}},
+                "listening": {"port": cfg.slsk_port, "obfuscated_port": cfg.slsk_port + 1},
+                "peer": {"obfuscate": False},
+                "upnp": {"enabled": cfg.upnp},
+                "limits": {"upload_speed_kbps": cfg.upload_speed_kbps,
+                           "download_speed_kbps": cfg.download_speed_kbps},
+            },
+            transfers={"limits": {"upload_slots": cfg.max_uploads}},
+            shares={"scan_on_start": False, "download": str(self.paths.download_dir(cfg))},
+        )
+
+    def _default_factory(self, settings: Settings, net: SlskNet) -> SoulSeekClient:
+        folder = self.paths.data_dir / "slsk"
+        folder.mkdir(parents=True, exist_ok=True)
+        return TgSoulSeekClient(settings, net=net, transfer_cache=TransferShelveCache(str(folder)))
+
+    async def start(self, username: str, password: str) -> None:
+        """Conecta y entra en Soulseek. Un nombre libre crea la cuenta. Lanza `LoginRejected`."""
+        if self.client is not None:
+            await self.stop()
+        self.client = self._factory(self.build_settings(username, password), self)
+        self._register()
+        try:
+            await self.client.start()
+            await self.client.login()
+        except AuthenticationError as e:
+            await self._abort_start()
+            self.bus.emit(SlskStatus(False, None, "login_err"))
+            raise LoginRejected(e.reason or "unknown") from e
+        except BaseException:
+            await self._abort_start()
+            raise
+        self.user = username
+
+    async def _abort_start(self) -> None:
+        client, self.client = self.client, None
+        if client is not None:
+            try:
+                await client.stop()
+            except Exception:
+                log.exception("error al cerrar el cliente de Soulseek tras un fallo")
+
+    async def stop(self) -> None:
+        client, self.client = self.client, None
+        if client is not None:
+            await client.stop()
+        self.user = None
+        self._by_n.clear()
+        self._n_of.clear()
+        self.bus.emit(SlskStatus(False, None, "desconectado"))
+
+    @property
+    def connected(self) -> bool:
+        return self.client is not None and getattr(self.client, "session", None) is not None
+
+    # ───────────── puente de eventos (aioslsk → tgshare) ─────────────
+    def _register(self) -> None:
+        # aioslsk guarda los oyentes con referencia débil: deben ser métodos de este objeto.
+        ev = self.client.events
+        for cls, cb in (
+            (E.SessionInitializedEvent, self._on_session), (E.SessionDestroyedEvent, self._on_session_end),
+            (E.KickedEvent, self._on_kicked), (E.SearchResultEvent, self._on_result),
+            (E.UserSharesReplyEvent, self._on_listing), (E.TransferAddedEvent, self._on_transfer_added),
+            (E.TransferRemovedEvent, self._on_transfer_removed), (E.TransferProgressEvent, self._on_progress),
+            (E.PrivateMessageEvent, self._on_pm), (E.RoomMessageEvent, self._on_room_message),
+            (E.RoomJoinedEvent, self._on_room_joined), (E.RoomLeftEvent, self._on_room_left),
+            (E.RoomListEvent, self._on_room_list),
+        ):
+            ev.register(cls, cb)
+
+    async def _on_session(self, e) -> None:
+        name = getattr(getattr(e.session, "user", None), "name", None) or self.user
+        self.bus.emit(SlskStatus(True, name))
+
+    async def _on_session_end(self, _e) -> None:
+        self.bus.emit(SlskStatus(False, self.user, "desconectado"))
+
+    async def _on_kicked(self, _e) -> None:
+        self.bus.emit(SlskStatus(False, self.user, "kicked"))
+
+    async def _on_result(self, e) -> None:
+        r = e.result
+        items = mapping.result_items(r.shared_items)  # los bloqueados (locked_results) no se muestran
+        if items:
+            self.bus.emit(SearchResults(f"slsk:{e.query.ticket}", r.username, items,
+                                        1 if r.has_free_slots else 0, r.queue_size, net=NET))
+
+    async def _on_listing(self, e) -> None:
+        items = mapping.listing_items(e.directories)
+        self.bus.emit(BrowseResult(f"slsk:b:{e.user.name}", e.user.name, items, len(items), net=NET))
+
+    # transferencias
+    def _id_of(self, t: Transfer) -> int:
+        n = self._n_of.get(id(t))
+        if n is None:
+            self._next += 1
+            n = SLSK_ID_BASE + self._next
+            self._n_of[id(t)] = n
+            self._by_n[n] = t
+        return n
+
+    def _emit_transfer(self, t: Transfer, state: str | None = None, speed: float = 0.0) -> None:
+        mine = t.direction == TransferDirection.UPLOAD
+        state = state or mapping.map_state(t.state.VALUE, t.remotely_queued)
+        name = t.remote_path.replace("\\", "/").rsplit("/", 1)[-1]
+        err = t.fail_reason if state == "failed" else None
+        self.bus.emit(TransferUpdate("up" if mine else "down", self._id_of(t), t.username, name,
+                                     t.filesize or 0, t.bytes_transfered, state, speed, err,
+                                     pos=t.place_in_queue, net=NET))
+
+    async def _on_transfer_added(self, e) -> None:
+        self._emit_transfer(e.transfer)
+
+    async def _on_transfer_removed(self, e) -> None:
+        self._emit_transfer(e.transfer, "cancelled")
+
+    async def _on_progress(self, e) -> None:
+        for t, _before, now in e.updates:
+            self._emit_transfer(t, mapping.map_state(now.state, t.remotely_queued), now.speed)
+
+    # chat
+    async def _on_pm(self, e) -> None:
+        self.bus.emit(PmReceived(e.message.user.name, e.message.message, net=NET))
+
+    async def _on_room_message(self, e) -> None:
+        m = e.message
+        self.bus.emit(RoomMessage(m.room.name, m.user.name, m.message, net=NET))
+
+    async def _on_room_joined(self, e) -> None:
+        if e.user is None:  # entramos nosotros: lista completa
+            self.bus.emit(RoomUsersEvent(e.room.name, [u.name for u in e.room.users], net=NET))
+        else:
+            self.bus.emit(RoomPresenceEvent(e.room.name, e.user.name, True, net=NET))
+
+    async def _on_room_left(self, e) -> None:
+        if e.user is not None:
+            self.bus.emit(RoomPresenceEvent(e.room.name, e.user.name, False, net=NET))
+
+    async def _on_room_list(self, e) -> None:
+        self.bus.emit(RoomListEvent([{"name": r.name, "users": r.user_count} for r in e.rooms], net=NET))
+
+    # ───────────── acciones ─────────────
+    async def search(self, query: str) -> str:
+        req = await self.client.searches.search(query)
+        return f"slsk:{req.ticket}"
+
+    async def browse(self, user: str) -> str:
+        await self.client.execute(PeerGetSharesCommand(user))
+        return f"slsk:b:{user}"
+
+    async def download(self, user: str, item: dict) -> int:
+        t = await self.client.transfers.download(user, item["id"])
+        return self._id_of(t)
+
+    def _transfer(self, did: int) -> Transfer:
+        try:
+            return self._by_n[did]
+        except KeyError:
+            raise KeyError(f"transferencia de Soulseek desconocida: {did}") from None
+
+    async def pause(self, did: int) -> None:
+        await self.client.transfers.pause(self._transfer(did))
+
+    async def resume(self, did: int) -> None:
+        await self.client.transfers.queue(self._transfer(did))
+
+    async def cancel(self, did: int) -> None:
+        await self.client.transfers.abort(self._transfer(did))
+
+    async def send_pm(self, user: str, text: str) -> None:
+        await self.client.execute(PrivateMessageCommand(user, text))
+
+    async def join_room(self, room: str) -> None:
+        await self.client.execute(JoinRoomCommand(room))
+
+    async def leave_room(self, room: str) -> None:
+        await self.client.execute(LeaveRoomCommand(room))
+
+    async def say(self, room: str, text: str) -> None:
+        await self.client.execute(RoomMessageCommand(room, text))
+
+    async def list_rooms(self) -> None:
+        await self.client.execute(GetRoomListCommand())
+
+
+__all__ = ["SLSK_ID_BASE", "LoginRejected", "SlskNet"]

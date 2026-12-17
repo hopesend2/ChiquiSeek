@@ -57,6 +57,7 @@ class SearchResults:
     items: list[dict]
     slots: int
     queue: int
+    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
 
 
 @dataclass
@@ -65,6 +66,7 @@ class BrowseResult:
     user: str
     items: list[dict]
     total: int = 0  # archivos que tiene el usuario; si es mayor que len(items), la lista llegó recortada
+    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
 
 
 @dataclass
@@ -82,6 +84,7 @@ class TransferUpdate:
     error: str | None = None
     mode: str | None = None  # direct | reverse | relay
     pos: int | None = None  # posición en la cola remota
+    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
 
 
 @dataclass
@@ -109,6 +112,7 @@ class PortStatus:
 class PmReceived:
     user: str
     text: str
+    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
 
 
 @dataclass
@@ -116,12 +120,14 @@ class RoomMessage:
     room: str
     user: str
     text: str
+    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
 
 
 @dataclass
 class RoomUsersEvent:
     room: str
     users: list[str]
+    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
 
 
 @dataclass
@@ -129,11 +135,22 @@ class RoomPresenceEvent:
     room: str
     user: str
     joined: bool
+    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
 
 
 @dataclass
 class RoomListEvent:
     rooms: list[dict]
+    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
+
+
+@dataclass
+class SlskStatus:
+    """Estado de la sesión en la red Soulseek."""
+
+    connected: bool
+    user: str | None = None
+    reason: str | None = None  # login_err, kicked, desconectado…
 
 
 @dataclass
