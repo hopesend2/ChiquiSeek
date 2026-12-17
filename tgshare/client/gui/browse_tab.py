@@ -64,7 +64,12 @@ class BrowseTab(Gtk.Box):
         self.user = r.user
         root = build_tree(r.items)
         self.table.set_tree(tree_rows(root))
-        self.status.set_text(f"{r.user}: {len(r.items)} archivos")
+        n = len(r.items)
+        if r.total > n:  # el listado no cabe en el tope de 4 MB del protocolo
+            self.status.set_text(f"{r.user}: solo se muestran {n} de {r.total} archivos (lista demasiado grande). "
+                                 "Usa Buscar para encontrar el resto.")
+        else:
+            self.status.set_text(f"{r.user}: {n} archivos")
 
     def _download(self, rows: list[TreeRow]) -> None:
         items = [it for row in rows for it in collect_files(row.node)]

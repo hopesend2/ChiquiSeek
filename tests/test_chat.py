@@ -140,3 +140,49 @@ async def _until(pred, timeout=5.0):
     await asyncio.wait_for(wait(), timeout)
 
 
+
+
+async def test_big_rooms_group_presence_into_one_delta(hub, raws):
+    """Con más de PRESENCE_BATCH_ABOVE miembros las entradas se agrupan (en vez de N² avisos sueltos)."""
+    watcher = await raws(hub, "vigia")
+    await watcher.send({"t": "join", "room": "Grande"})
+    await watcher.recv("room_users")
+    crowd, sinks = [], []
+
+    async def _sink(c) -> None:
+        try:
+            async for _ in c.ws:
+                pass
+        except Exception:
+            pass
+
+    for i in range(60):  # supera de sobra el umbral de 25
+        c = await raws(hub, f"u{i:02d}")
+        await c.send({"t": "join", "room": "Grande"})
+        await c.recv("room_users")
+        crowd.append(c)
+        sinks.append(asyncio.create_task(_sink(c)))  # que lean sus avisos: si no, el cierre espera 10 s
+
+    async def drain() -> list[dict]:
+        got = []
+        while True:
+            try:
+                got.append(await watcher.recv(None, timeout=1.0))
+            except TimeoutError:
+                return got
+
+    msgs = await drain()
+    types = [m["t"] for m in msgs]
+    assert "room_delta" in types
+    joined = [m["user"] for m in msgs if m["t"] == "room_presence"]
+    for m in msgs:
+        if m["t"] == "room_delta":
+            joined += m["joined"]
+    assert sorted(set(joined)) == sorted(f"u{i:02d}" for i in range(60))  # nadie se pierde
+    assert len(msgs) < 45  # y llegan agrupadas (los 25 primeros, sueltos; el resto, en pocos grupos)
+    for c in crowd[:5]:
+        await c.ws.close()
+    lefts = [u for m in await drain() if m["t"] == "room_delta" for u in m["left"]]
+    assert sorted(lefts) == [f"u{i:02d}" for i in range(5)]
+    for t in sinks:
+        t.cancel()

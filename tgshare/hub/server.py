@@ -26,6 +26,8 @@ from .users import AuthError, UserStore
 
 log = logging.getLogger(__name__)
 
+PRESENCE_BATCH_ABOVE = 25  # salas con más miembros agrupan las entradas/salidas
+PRESENCE_DELAY = 0.3  # segundos que se acumulan antes de enviar el grupo
 OUT_QUEUE_MAX = 1000  # mensajes pendientes por cliente; si no los lee, se le desconecta
 MAX_PROTOCOL_ERRORS = 5
 PURGE_ABOVE = 1000  # nº de tokens a partir del cual se purgan los caducados
@@ -79,6 +81,8 @@ class HubServer:
         self.browses: dict[str, tuple[str, str, float]] = {}  # tok -> (solicitante, objetivo, caducidad)
         self.connects: dict[str, tuple[str, str, float]] = {}  # tok -> (A, B, caducidad)
         self.rooms: dict[str, tuple[str, set[str]]] = {}  # clave -> (nombre visible, usuarios (claves))
+        self._pending: dict[str, tuple[str, dict[str, None], dict[str, None]]] = {}  # presencia por enviar
+        self._flushing: set[str] = set()
         self.relay: Relay | None = None
         self._server: Server | None = None
         self._owns_users = False
@@ -330,9 +334,7 @@ class HubServer:
         sess.rooms.add(key)
         names = sorted(self.sessions[u].user for u in entry[1] if u in self.sessions)
         sess.send(P.RoomUsers(entry[0], names))
-        for other in self._members(key):
-            if other is not sess:
-                other.send(P.RoomPresence(entry[0], sess.user, True))
+        self._announce(key, entry[0], sess, True)
 
     def _leave(self, sess: Session, key: str) -> None:
         entry = self.rooms.get(key)
@@ -343,8 +345,38 @@ class HubServer:
         if not entry[1]:
             del self.rooms[key]  # una sala vacía desaparece
             return
-        for other in self._members(key):
-            other.send(P.RoomPresence(entry[0], sess.user, False))
+        self._announce(key, entry[0], sess, False)
+
+    def _announce(self, key: str, room: str, sess: Session, joined: bool) -> None:
+        """Avisa a la sala de una entrada/salida. En las grandes se agrupan: avisar de una en una cuesta N²
+        mensajes (1000 usuarios entrando a la vez bloqueaban el hub casi un minuto)."""
+        members = self._members(key)
+        if len(members) <= PRESENCE_BATCH_ABOVE and key not in self._pending:
+            out = json.dumps(P.RoomPresence(room, sess.user, joined).to_dict(), ensure_ascii=False)
+            for other in members:
+                if other is not sess:
+                    other.send(out)
+            return
+        joins, lefts = self._pending.setdefault(key, (room, {}, {}))[1:]
+        if joined:
+            lefts.pop(sess.user, None)
+            joins[sess.user] = None
+        else:
+            joins.pop(sess.user, None)
+            lefts[sess.user] = None
+        if key not in self._flushing:
+            self._flushing.add(key)
+            asyncio.get_running_loop().call_later(PRESENCE_DELAY, self._flush_presence, key)
+
+    def _flush_presence(self, key: str) -> None:
+        self._flushing.discard(key)
+        pending = self._pending.pop(key, None)
+        if pending is None:
+            return
+        room, joins, lefts = pending
+        out = json.dumps(P.RoomDelta(room, list(joins), list(lefts)).to_dict(), ensure_ascii=False)
+        for member in self._members(key):
+            member.send(out)
 
     def _on_leave(self, sess: Session, m: P.Leave) -> None:
         self._leave(sess, m.room.lower())
@@ -380,7 +412,7 @@ class HubServer:
         del self.browses[m.tok]  # una respuesta por petición
         requester = self._find(m.to)
         if requester is not None:
-            requester.send(P.BrowseDataIn(m.tok, sess.user, m.data))
+            requester.send(P.BrowseDataIn(m.tok, sess.user, m.data, m.total))
 
     def _on_connect(self, sess: Session, m: P.Connect) -> None:
         target = self._find(m.to)

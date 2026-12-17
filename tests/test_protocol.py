@@ -37,6 +37,7 @@ SAMPLES = [
     P.RoomIn("Música", "ana", "¿alguien tiene el disco?"),
     P.RoomUsers("Música", ["ana", "beto"]),
     P.RoomPresence("Música", "ana", True),
+    P.RoomDelta("Música", ["ana", "beto"], ["carla"]),
     P.ListRooms(),
     P.RoomList([{"name": "Música", "users": 2}]),
 ]

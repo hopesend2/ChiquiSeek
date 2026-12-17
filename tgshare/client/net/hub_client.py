@@ -296,6 +296,13 @@ class HubClient:
                 self.bus.emit(RoomUsersEvent(msg.room, msg.users))
             case P.RoomPresence():
                 self.bus.emit(RoomPresenceEvent(msg.room, msg.user, msg.joined))
+            case P.RoomDelta():
+                me = (self.user or "").casefold()
+                for u in msg.left:
+                    self.bus.emit(RoomPresenceEvent(msg.room, u, False))
+                for u in msg.joined:
+                    if u.casefold() != me:  # el grupo también nos incluye a nosotros
+                        self.bus.emit(RoomPresenceEvent(msg.room, u, True))
             case P.RoomList():
                 self.bus.emit(RoomListEvent(msg.rooms))
         for h in self._handlers.get(type(msg), ()):
@@ -320,7 +327,7 @@ class HubClient:
             return
         items = await self.tree.items()
         data = await asyncio.to_thread(pack_listing, items)
-        await self.send(P.BrowseData(m.tok, m.from_, data))
+        await self.send(P.BrowseData(m.tok, m.from_, data, len(items)))
 
     async def _on_results(self, m: P.ResultsIn) -> None:
         self._expire()
@@ -340,7 +347,7 @@ class HubClient:
             log.warning("listado inválido de %s: %s", m.from_, e)
             self.bus.emit(HubError("bad_listing", "browse_data"))
             return
-        self.bus.emit(BrowseResult(m.tok, m.from_, items))
+        self.bus.emit(BrowseResult(m.tok, m.from_, items, max(m.total, len(items))))
 
     # ───────────── estadísticas ─────────────
     def _on_shares_changed(self, _event: Any) -> None:

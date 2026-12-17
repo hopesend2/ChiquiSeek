@@ -64,6 +64,7 @@ class BrowseResult:
     tok: str
     user: str
     items: list[dict]
+    total: int = 0  # archivos que tiene el usuario; si es mayor que len(items), la lista llegó recortada
 
 
 @dataclass

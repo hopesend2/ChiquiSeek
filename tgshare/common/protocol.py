@@ -249,6 +249,7 @@ class BrowseData(Message):
     tok: str
     to: str
     data: str  # base64(zlib(JSON lista de items))
+    total: int = 0  # archivos que tiene en realidad (si es más que los de `data`, la lista va recortada)
 
     def validate(self) -> None:
         _check_tok(self.tok)
@@ -263,6 +264,7 @@ class BrowseDataIn(Message):
     tok: str
     from_: str = _alias("from")
     data: str = ""
+    total: int = 0
 
     def validate(self) -> None:
         if len(self.data) > MAX_BROWSE_DATA:
@@ -416,6 +418,20 @@ class RoomPresence(Message):
 
 
 @dataclass
+class RoomDelta(Message):
+    """Entradas y salidas agrupadas de una sala grande (en las pequeñas, `room_presence` al instante)."""
+
+    T: ClassVar[str] = "room_delta"
+    room: str
+    joined: list[str]
+    left: list[str]
+
+    def validate(self) -> None:
+        if len(self.joined) > MAX_ROOM_USERS or len(self.left) > MAX_ROOM_USERS:
+            raise ProtocolError("demasiados nombres")
+
+
+@dataclass
 class ListRooms(Message):
     T: ClassVar[str] = "list_rooms"
 
@@ -525,7 +541,8 @@ HUB_MESSAGES: dict[str, type[Message]] = {
     for c in (
         Login, LoginOk, LoginErr, Status, Search, SearchIn, Results, ResultsIn, Browse, BrowseIn,
         BrowseData, BrowseDataIn, Connect, ConnectInfo, ConnectIn, Reverse, ReverseIn, Relay, RelayIn,
-        Ping, Pong, Error, Pm, PmIn, Join, Leave, Say, RoomIn, RoomUsers, RoomPresence, ListRooms, RoomList,
+        Ping, Pong, Error, Pm, PmIn, Join, Leave, Say, RoomIn, RoomUsers, RoomPresence, RoomDelta, ListRooms,
+        RoomList,
     )
 }
 PEER_MESSAGES: dict[str, type[Message]] = {

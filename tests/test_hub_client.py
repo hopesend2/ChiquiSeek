@@ -325,3 +325,24 @@ def test_unpack_rejects_zip_bomb(monkeypatch):
 
 def test_fake_clock_is_usable():  # evita que ruff elimine la importación en tests futuros
     assert FakeClock(5)() == 5
+
+
+async def test_browse_reports_when_the_listing_was_cut(hub, nodes):
+    from tgshare.common import protocol as P
+
+    ana = await nodes(hub, "ana", ["x.mp3"])
+    await nodes(hub, "bob", [])
+    tok = await ana.client.browse("bob")
+    await ana.client._on_browse_data(P.BrowseDataIn(tok, "bob", pack_listing([]), 150_000))
+    assert ana.browses[-1].total == 150_000 and ana.browses[-1].items == []  # la interfaz avisa del recorte
+
+
+async def test_browse_total_travels_through_the_hub(hub, nodes):
+    ana = await nodes(hub, "ana", ["x.mp3"])
+    await nodes(hub, "bob", ["a.mp3", "b.mp3"])
+    await ana.client.browse("bob")
+    for _ in range(50):
+        if ana.browses:
+            break
+        await asyncio.sleep(0.05)
+    assert ana.browses[0].total == 2 == len(ana.browses[0].items)

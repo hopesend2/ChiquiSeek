@@ -426,6 +426,8 @@ class ChatModel:
 
     def on_presence(self, room: str, user: str, joined: bool) -> Conversation:
         c = self._get("room", room)
+        if joined and user in c.users:  # ya estaba en la lista (agrupación de entradas): sin aviso repetido
+            return c
         if joined and user not in c.users:
             c.users = sorted([*c.users, user], key=str.casefold)
         if not joined:
