@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from ...common import protocol as P
 from ...common.framing import send
+from ...common.secure import SecureError, SecureReader, SecureWriter, open_channel
 from .hub_client import HubClient
 from .peer_listener import PeerListener
 
@@ -30,8 +31,8 @@ class ConnectFailed(Exception):
 
 @dataclass
 class PeerConn:
-    reader: asyncio.StreamReader
-    writer: asyncio.StreamWriter
+    reader: SecureReader
+    writer: SecureWriter
     mode: str  # direct | reverse | relay
 
 
@@ -73,9 +74,8 @@ class Connector:
             try:
                 opening = asyncio.open_connection(info.ip, info.port)
                 r, w = await asyncio.wait_for(opening, self.direct_timeout)
-                await send(w, P.Hello(P.PROTOCOL_VERSION, self.me, tok).to_dict())
-                return PeerConn(r, w, "direct")
-            except (OSError, TimeoutError) as e:
+                return PeerConn(*await self._secure(r, w, tok), "direct")
+            except (OSError, TimeoutError, SecureError, asyncio.IncompleteReadError) as e:
                 log.info("conexión directa con %s fallida: %s", user, e)
 
         if "reverse" in modes and self.listener.port > 0:
@@ -98,14 +98,25 @@ class Connector:
                 host, port = await asyncio.wait_for(fut, self.relay_timeout)
                 r, w = await asyncio.wait_for(asyncio.open_connection(host, port), self.direct_timeout)
                 await send(w, P.RelayHello(tok, "D").to_dict())
-                await send(w, P.Hello(P.PROTOCOL_VERSION, self.me, tok).to_dict())
-                return PeerConn(r, w, "relay")
-            except (OSError, TimeoutError, ConnectFailed) as e:
+                return PeerConn(*await self._secure(r, w, tok, self.relay_timeout), "relay")
+            except (OSError, TimeoutError, ConnectFailed, SecureError, asyncio.IncompleteReadError) as e:
                 log.info("relay con %s fallido: %s", user, e)
             finally:
                 self._relay.pop(tok, None)
 
         raise ConnectFailed(user)
+
+    async def _secure(self, r: asyncio.StreamReader, w: asyncio.StreamWriter, tok: str,
+                      timeout: float | None = None,  # noqa: ASYNC109
+                      ) -> tuple[SecureReader, SecureWriter]:
+        """Abre el canal cifrado (ligado al token), manda el `hello` dentro y cierra el socket si falla."""
+        try:
+            sr, sw = await (open_channel(r, w, tok) if timeout is None else open_channel(r, w, tok, timeout))
+            await send(sw, P.Hello(P.PROTOCOL_VERSION, self.me, tok).to_dict())
+            return sr, sw
+        except BaseException:
+            w.close()
+            raise
 
     async def _request_info(self, user: str) -> P.ConnectInfo:
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
@@ -145,9 +156,9 @@ class Connector:
                 log.info("no pude conectar con %s para la conexión inversa: %s", m.from_, e)
                 return
             try:
-                await send(w, P.Hello(P.PROTOCOL_VERSION, self.me, m.tok).to_dict())
-                await self.listener.on_peer(r, w, m.from_)
-            except (OSError, ConnectionError):
+                sr, sw = await self._secure(r, w, m.tok)
+                await self.listener.on_peer(sr, sw, m.from_)
+            except (OSError, ConnectionError, TimeoutError, asyncio.IncompleteReadError):
                 pass
             finally:
                 w.close()

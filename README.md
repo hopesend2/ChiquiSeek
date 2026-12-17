@@ -24,9 +24,11 @@ búsquedas a tu **lista de deseos** para que se repitan solas.
 2. **Qué estás compartiendo.** Compartir un grupo privado hace su contenido visible a *cualquier* usuario de la
    red, no solo a sus miembros. Puede violar la confianza del grupo y derechos de terceros; eres responsable de
    lo que compartes. Los chats con contenido protegido nunca se comparten.
-3. **Las transferencias entre usuarios van sin cifrar.** La conexión con el hub sí va cifrada (WSS), pero los
-   archivos viajan por TCP en claro entre los dos usuarios (o por el relé del hub, que además *los ve pasar*).
-   Quien opere el hub puede desactivar el relé.
+3. **Las transferencias entre usuarios van cifradas** (X25519 + ChaCha20-Poly1305, ligadas al token que reparte
+   el hub): quien escuche la red, y el propio relé, solo ven bytes ilegibles. **Límite:** el operador del hub
+   conoce ese token, así que un hub malicioso podría hacerse pasar por el otro usuario en una conexión concreta;
+   no compartas con un hub en el que no confíes. La versión sin cifrar (anterior a la Fase 10) ya no es
+   compatible: todos los usuarios deben actualizar a la vez.
 4. **Tu IP.** Para conectar directamente, los otros usuarios ven tu IP. La contraseña de tu cuenta tgshare no
    se guarda en el disco: se pide en cada arranque.
 5. **`api_id` propio.** Cada usuario crea el suyo en <https://my.telegram.org> → «API development tools». El

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 from ...common.framing import FrameTooLarge, recv
 from ...common.protocol import PROTOCOL_VERSION, Hello, ProtocolError, parse_peer
+from ...common.secure import SecureError, accept_channel, tok_id
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +32,10 @@ class Expectation:
     kind: str  # "inbound": el peer nos pide archivos | "reverse": nosotros somos D y U conecta de vuelta
     expires: float
     future: asyncio.Future | None = field(default=None, repr=False)
+    tid: bytes = field(default=b"", repr=False)
+
+    def __post_init__(self) -> None:
+        self.tid = tok_id(self.tok)
 
 
 class PeerListener:
@@ -115,27 +120,28 @@ class PeerListener:
             self._tasks.discard(task)
 
     async def handle_connection(self, r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
-        """Lee el `hello`, lo valida y entrega la conexión. Cierra sin responder si algo no cuadra."""
+        """Cifra el canal, lee el `hello`, lo valida y entrega la conexión (cierra sin responder si falla)."""
         handed_over = False
         try:
             try:
+                r, w2, tok = await accept_channel(r, w, self._find_tok)
                 hello = parse_peer(await asyncio.wait_for(recv(r), HELLO_TIMEOUT))
             except (TimeoutError, asyncio.IncompleteReadError, FrameTooLarge, ProtocolError, ValueError,
-                    ConnectionError):
+                    SecureError, ConnectionError):
                 return
-            if not isinstance(hello, Hello) or hello.v != PROTOCOL_VERSION:
+            if not isinstance(hello, Hello) or hello.v != PROTOCOL_VERSION or hello.tok != tok:
                 return
-            exp = await self._wait_expectation(hello.tok, hello.user)
+            exp = self._find(tok, hello.user)
             if exp is None:
-                log.debug("hello con token desconocido: se cierra")
+                log.debug("hello con token o usuario que no cuadran: se cierra")
                 return
             del self._expect[exp.tok]  # un token vale para una sola conexión
             if exp.kind == "reverse":
                 if exp.future is not None and not exp.future.done():
-                    exp.future.set_result((r, w))
+                    exp.future.set_result((r, w2))
                     handed_over = True  # D se queda con la conexión
                 return
-            await self.on_peer(r, w, exp.user)
+            await self.on_peer(r, w2, exp.user)
         except (ConnectionError, OSError):
             pass
         except Exception:
@@ -144,12 +150,14 @@ class PeerListener:
             if not handed_over:
                 w.close()
 
-    async def _wait_expectation(self, tok: str, user: str) -> Expectation | None:
+    async def _find_tok(self, tid: bytes) -> str | None:
+        """Token esperado con identificador `tid` (espera al aviso del hub, que puede llegar tarde)."""
         deadline = self._clock() + self.expect_wait
         while True:
-            exp = self._find(tok, user)
-            if exp is not None:
-                return exp
+            self._purge()
+            for exp in self._expect.values():
+                if exp.tid == tid:
+                    return exp.tok
             if self._clock() >= deadline:
                 return None
             await asyncio.sleep(0.05)

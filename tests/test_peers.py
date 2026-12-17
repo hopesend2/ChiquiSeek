@@ -10,6 +10,7 @@ from tgshare.client.net.peer_listener import PeerListener
 from tgshare.client.telegram.fake_source import fake_content
 from tgshare.common import protocol as P
 from tgshare.common.framing import recv, send
+from tgshare.common.secure import SecureError, open_channel
 
 SIZE = 300_000
 
@@ -31,13 +32,25 @@ async def listener():
     await ls.stop()
 
 
-async def hello(ls, user, tok, v=1):
+async def hello(ls, user, tok, v=1, key_tok=None):
+    """Abre el canal cifrado (con `key_tok`, un token distinto del anunciado) y manda el hello."""
     r, w = await asyncio.open_connection("127.0.0.1", ls.port)
-    await send(w, P.Hello(v, user, tok).to_dict())
-    return r, w
+    sr, sw = await open_channel(r, w, key_tok or tok)
+    await send(sw, P.Hello(v, user, tok).to_dict())
+    return sr, sw
+
+
+async def hello_or_closed(ls, user, tok, v=1):
+    """Como `hello`, pero devuelve (None, None) si el servidor corta ya en el intercambio de claves."""
+    try:
+        return await hello(ls, user, tok, v)
+    except (SecureError, ConnectionError):
+        return None, None
 
 
 async def closed_without_answer(r) -> bool:
+    if r is None:  # cerrado durante el intercambio de claves
+        return True
     return await asyncio.wait_for(r.read(), 3) == b""
 
 
@@ -56,10 +69,11 @@ async def test_valid_hello_reaches_the_handler(listener):
 ])
 async def test_bad_hello_closes_without_answer(listener, who, tok, v):
     listener.expect_inbound("tok1", "bob")
-    r, w = await hello(listener, who, tok, v)
+    r, w = await hello_or_closed(listener, who, tok, v)
     assert await closed_without_answer(r)
     assert listener.got == []
-    w.close()
+    if w:
+        w.close()
 
 
 async def test_token_is_single_use(listener):
@@ -67,9 +81,8 @@ async def test_token_is_single_use(listener):
     r, w = await hello(listener, "bob", "tok1")
     await recv(r)
     w.close()
-    r2, w2 = await hello(listener, "bob", "tok1")
+    r2, w2 = await hello_or_closed(listener, "bob", "tok1")
     assert await closed_without_answer(r2)
-    w2.close()
 
 
 async def test_expired_token_is_refused():
@@ -79,17 +92,17 @@ async def test_expired_token_is_refused():
     try:
         ls.expect_inbound("tok1", "bob")
         clock.advance(61)
-        r, w = await hello(ls, "bob", "tok1")
+        r, w = await hello_or_closed(ls, "bob", "tok1")
         assert await closed_without_answer(r)
-        w.close()
     finally:
         await ls.stop()
 
 
 async def test_hello_may_arrive_before_the_hub_notice(listener):
-    r, w = await hello(listener, "bob", "tok-tarde")
+    task = asyncio.create_task(hello(listener, "bob", "tok-tarde"))
     await asyncio.sleep(0.1)
     listener.expect_inbound("tok-tarde", "bob")  # el aviso del hub llega después de la conexión
+    r, w = await asyncio.wait_for(task, 2)
     assert await recv(r) == {"t": "queued", "pos": 7}
     w.close()
 

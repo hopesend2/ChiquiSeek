@@ -669,6 +669,20 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
   depende del antispam de Telegram (`PEER_FLOOD` puede bloquear la cuenta) y no se puede probar sin dos cuentas
   reales. Solo tendría sentido como opción *explícita* por usuario, con aviso de riesgo. Pendiente de decisión.
 
+### Fase 10 — Cifrado entre usuarios (pedida por el usuario el 2026-12-17)
+- [x] **10.1** `common/secure.py`: canal X25519 efímero + HKDF-SHA256 (con el token de conexión como sal) +
+  ChaCha20-Poly1305 en registros de ≤ 16 KiB con contador como nonce (detecta alteración, repetición y reordenado).
+  `SecureReader`/`SecureWriter` imitan `StreamReader`/`StreamWriter`, así que `framing`, `uploads` y `downloads`
+  no cambian.
+- [x] **10.2** Integrado antes del `hello` en los tres modos (`connector._secure`, `PeerListener.handle_connection`):
+  el aceptador elige el token por su `tokid` (hash, no el token), el `hello` viaja ya cifrado y un token solo se
+  consume si el `hello` descifra y cuadra. Sin vuelta atrás: no hay modo en claro. El hub genera tokens de 128 bits.
+- [x] **10.3** Pruebas (`tests/test_secure.py`): ida y vuelta (1 MB), alteración, repetición/reordenado, token
+  equivocado sin consumir el verdadero, cliente antiguo y basura cortados, clave de orden bajo, y transferencia real
+  en directo / inverso / relé sin contenido en claro en la red.
+- [ ] **10.4** *Identidad por usuario* (clave pública fijada en el primer contacto, aviso si cambia) para que ni el
+  operador del hub pueda suplantar. **No hecho:** exige guardar claves por usuario y decidir cómo avisar al usuario.
+
 ---
 
 ## 9. Lista de comprobación de seguridad y privacidad
@@ -679,8 +693,9 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 - [x] `MAX_FRAME` en peer, `max_size` en el hub, timeouts en todas las lecturas de red. — *Revisado:* añadido timeout al `drain()` del relé (un extremo que no lee dejaba el par colgado); el resto ya tenía timeout (HELLO, XFER, RESPONSE, READ, DRAIN, login del hub).
 - [x] Tokens de conexión ligados a (A, B) y con caducidad; `hello` con token desconocido → cerrar. — *Revisado* (`test_peers`: un solo uso, caducado, hello desconocido).
 - [x] Hub: argon2id, rate limits, sin guardar búsquedas ni IPs en disco. — *Revisado:* `test_security::test_hub_keeps_no_ips_or_searches_on_disk` (ni la BD ni los logs INFO contienen IP ni búsquedas); argon2id en `test_hub_login`; límites en `test_ratelimit`.
-- [ ] La conexión con el hub va cifrada (WSS). Las transferencias P2P van **en claro** en el MVP: avisarlo en el README
-  (Fase 9+: TLS entre peers).
+- [ ] La conexión con el hub va cifrada (WSS). *(Falta comprobarlo de extremo a extremo con Caddy y un dominio.)*
+- [x] Las transferencias entre peers van cifradas (Fase 10): `common/secure.py`, comprobado en los tres modos de
+  conexión (directo, inverso y relé) con un espía que verifica que el contenido del archivo no aparece en la red.
 
 ## 10. Riesgos (decírselo al usuario en el README y en el asistente)
 1. **Cuenta de Telegram:** la app actúa como cliente no oficial (userbot) y descarga en nombre de desconocidos.
@@ -689,7 +704,9 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 2. **Derechos de autor y privacidad:** compartir contenido de grupos privados con extraños puede violar la
    confianza de sus miembros y derechos de terceros. Cada usuario es responsable de lo que comparte. Los chats con
    contenido protegido se excluyen siempre.
-3. **Quien opere el hub:** el relay transmite contenido. Se puede desactivar en la config del hub (`relay_enabled=false`).
+3. **Quien opere el hub:** conoce el token de cada conexión, que es la sal del canal cifrado entre peers, así que
+   podría suplantar a un usuario en una conexión concreta (no puede leer lo que ya pasó). El relay solo ve bytes
+   cifrados. Mitigación futura: claves de identidad por usuario fijadas en el primer contacto (como SSH).
 4. **`api_id`:** cada usuario usa el suyo (lo pide el asistente). No incluir uno en el ejecutable.
 5. **Escala:** repartir búsquedas a todos los conectados vale para cientos o pocos miles de usuarios. Si se
    supera, hará falta otra arquitectura (supernodos o un índice distribuido): revisar con Opus.
@@ -732,3 +749,4 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 - 2026-12-17 — **Fase 9 (9.1–9.4)**, 450 tests y `ruff` limpio; GUI comprobada con `tests/gui_smoke.py` (9/9: Telegram + carpeta local, descarga, árbol, sala + mensaje privado, lista de deseos). Cambios de esquema (migración 2): `chats.path`, `files.path/subdir/mtime`, `downloads.key/alts`, tablas `wishes` y `wish_seen`. Nueva interfaz: pestañas «Deseos» y «Chat»; «Elegir chats» gana «Añadir carpeta…/Quitar carpeta»; menú de resultados con «Mensaje privado» y fuentes de reserva automáticas. Cambios de producto pedidos por el usuario: *«quiero que funcione como SoulseekQt»* → los usuarios **no montan servidor**; el hub es la «centralita» de la red (como el servidor de Soulseek) y el cliente trae `DEFAULT_HUB_URL` (hoy vacía: el asistente pide la dirección, en «Avanzado» cuando haya una por defecto); README reescrito en ese sentido; `ws://` también admitido hacia direcciones de Tailscale (100.64.0.0/10). Se descartó (decisión del usuario) una red sin servidor (DHT/gossip). Corregido de paso: darse de baja de un evento dos veces fallaba. Sin probar: carpetas locales con volúmenes de decenas de miles de archivos (el escaneo va en un hilo, pero `sync_local_files` es una sola transacción), y el chat con muchos usuarios.
 - 2026-12-17 — **Rediseño visual «papel» importado** (`docs/tgshare/tgshare`): `gui/style.py` genera el CSS de GTK desde los tokens (claro/oscuro según `Adw.StyleManager`) y lo carga en `activate()`; indicadores de Hub y Telegram como píldoras con punto de color en la cabecera (`StatusPill`); el pie solo conserva puerto y archivos. Corregido además que la barra de estado salía «desconectado» si los eventos llegaban antes de crear la ventana (`MainWindow._sync_initial`). Pendiente del diseño: filas de transferencia con icono por estado, burbujas de chat, asistente «Paso N de 5». Sin cambios de comportamiento; 450 tests y smoke 9/9.
 - 2026-12-17 — **Rediseño visual completado**: Transferencias con icono + color + texto por estado y barra de progreso con porcentaje (`models.STATE_STYLE`); chat con burbujas (propias a la derecha en `accent-soft`, ajenas a la izquierda, líneas del sistema centradas, avatar con inicial y hora; `Conversation.msgs` además de `lines`); asistente con «Paso N de 5». Capturas regeneradas; smoke 9/9.
+- 2026-12-17 — **Fase 10 (10.1–10.3): cifrado entre usuarios.** `common/secure.py` (X25519 + HKDF + ChaCha20-Poly1305, dependencia nueva `cryptography>=42`); el canal se abre antes del `hello` en directo, inverso y relé; el hub pasa a tokens de 128 bits; 464 tests y `ruff` limpio. **Incompatible con versiones anteriores** (a propósito, sin modo en claro). Límite: el operador del hub conoce el token (10.4 pendiente: claves de identidad). Los **paquetes** (PyInstaller/Flatpak) deben incluir `cryptography`: en MSYS2 ya está (`mingw-w64-ucrt-x86_64-python-cryptography`); en el Flatpak hay que añadirlo al manifiesto — **sin probar aquí**.

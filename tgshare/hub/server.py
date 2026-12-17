@@ -390,7 +390,7 @@ class HubServer:
         if target is None:
             sess.send(P.ConnectInfo("", m.to, "", 0, False))
             return
-        tok = secrets.token_hex(8)
+        tok = secrets.token_hex(16)  # también es la sal del canal cifrado entre peers: 128 bits
         self._register(self.connects, tok, (sess.key, target.key))
         target.send(P.ConnectIn(tok, sess.user, sess.ip, sess.port))  # antes: que U espere a D, no al revés
         sess.send(P.ConnectInfo(tok, target.user, target.ip, target.port, True))

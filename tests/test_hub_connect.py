@@ -27,7 +27,7 @@ async def test_connect_gives_both_sides_the_same_token(hub, raws):
     info, inn = await start_connect(d, u)
     assert info["online"] and info["user"] == "ulises" and info["port"] == 4002 and info["ip"] == "127.0.0.1"
     assert inn == {"t": "connect_in", "tok": info["tok"], "from": "dora", "ip": "127.0.0.1", "port": 4001}
-    assert len(info["tok"]) == 16
+    assert len(info["tok"]) == 32  # 128 bits: también es la sal del canal cifrado
 
 
 async def test_connect_offline_and_self(hub, raws):

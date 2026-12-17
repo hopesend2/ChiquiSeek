@@ -15,6 +15,7 @@ dependencies = [
   "platformdirs>=4",
   "tomli-w>=1",
   "async-upnp-client>=0.38",
+  "cryptography>=42",
 ]
 
 [project.optional-dependencies]
