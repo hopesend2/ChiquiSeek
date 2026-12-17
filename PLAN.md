@@ -680,8 +680,14 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 - [x] **10.3** Pruebas (`tests/test_secure.py`): ida y vuelta (1 MB), alteración, repetición/reordenado, token
   equivocado sin consumir el verdadero, cliente antiguo y basura cortados, clave de orden bajo, y transferencia real
   en directo / inverso / relé sin contenido en claro en la red.
-- [ ] **10.4** *Identidad por usuario* (clave pública fijada en el primer contacto, aviso si cambia) para que ni el
-  operador del hub pueda suplantar. **No hecho:** exige guardar claves por usuario y decidir cómo avisar al usuario.
+- [x] **10.4** Identidad por usuario: cada instalación tiene una clave Ed25519 (`identity.key`, permisos 600) y
+  firma un resumen del canal cifrado (claves efímeras + token + nombre + papel) dentro del `hello` (abridor) y de
+  `auth` (aceptador), en los dos sentidos. La clave del otro se **fija en el primer contacto** (`peer_keys`, BD v3,
+  como SSH); si cambia, la conexión se corta, la descarga falla con «posible suplantación», se avisa en pantalla
+  (`KeyChanged`) y el usuario decide en Ajustes → Usuarios («Olvidar»). Ajustes también muestra tu huella (80 bits,
+  `a1b2 c3d4 …`) para compararla de viva voz. Un token sin firma válida no se gasta.
+  **Límite honesto:** la protección empieza *después* del primer contacto; si el hub miente justo la primera vez que
+  habláis, se fijaría la clave falsa (comparar huellas lo detecta). Tampoco protege si pierdes `identity.key`.
 
 ---
 
@@ -704,9 +710,9 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 2. **Derechos de autor y privacidad:** compartir contenido de grupos privados con extraños puede violar la
    confianza de sus miembros y derechos de terceros. Cada usuario es responsable de lo que comparte. Los chats con
    contenido protegido se excluyen siempre.
-3. **Quien opere el hub:** conoce el token de cada conexión, que es la sal del canal cifrado entre peers, así que
-   podría suplantar a un usuario en una conexión concreta (no puede leer lo que ya pasó). El relay solo ve bytes
-   cifrados. Mitigación futura: claves de identidad por usuario fijadas en el primer contacto (como SSH).
+3. **Quien opere el hub:** conoce el token de cada conexión (sal del canal cifrado). Desde 10.4 no puede
+   suplantar a un usuario que ya conozcas (no tiene su clave de identidad); solo podría engañar en el *primer*
+   contacto con alguien nuevo. El relay solo ve bytes cifrados. Mitigación: comparar huellas de viva voz.
 4. **`api_id`:** cada usuario usa el suyo (lo pide el asistente). No incluir uno en el ejecutable.
 5. **Escala:** repartir búsquedas a todos los conectados vale para cientos o pocos miles de usuarios. Si se
    supera, hará falta otra arquitectura (supernodos o un índice distribuido): revisar con Opus.
@@ -750,3 +756,4 @@ y **comprobar** que `resolved.is_relative_to(download_dir.resolve())`. Tests con
 - 2026-12-17 — **Rediseño visual «papel» importado** (`docs/tgshare/tgshare`): `gui/style.py` genera el CSS de GTK desde los tokens (claro/oscuro según `Adw.StyleManager`) y lo carga en `activate()`; indicadores de Hub y Telegram como píldoras con punto de color en la cabecera (`StatusPill`); el pie solo conserva puerto y archivos. Corregido además que la barra de estado salía «desconectado» si los eventos llegaban antes de crear la ventana (`MainWindow._sync_initial`). Pendiente del diseño: filas de transferencia con icono por estado, burbujas de chat, asistente «Paso N de 5». Sin cambios de comportamiento; 450 tests y smoke 9/9.
 - 2026-12-17 — **Rediseño visual completado**: Transferencias con icono + color + texto por estado y barra de progreso con porcentaje (`models.STATE_STYLE`); chat con burbujas (propias a la derecha en `accent-soft`, ajenas a la izquierda, líneas del sistema centradas, avatar con inicial y hora; `Conversation.msgs` además de `lines`); asistente con «Paso N de 5». Capturas regeneradas; smoke 9/9.
 - 2026-12-17 — **Fase 10 (10.1–10.3): cifrado entre usuarios.** `common/secure.py` (X25519 + HKDF + ChaCha20-Poly1305, dependencia nueva `cryptography>=42`); el canal se abre antes del `hello` en directo, inverso y relé; el hub pasa a tokens de 128 bits; 464 tests y `ruff` limpio. **Incompatible con versiones anteriores** (a propósito, sin modo en claro). Límite: el operador del hub conoce el token (10.4 pendiente: claves de identidad). Los **paquetes** (PyInstaller/Flatpak) deben incluir `cryptography`: en MSYS2 ya está (`mingw-w64-ucrt-x86_64-python-cryptography`); en el Flatpak hay que añadirlo al manifiesto — **sin probar aquí**.
+- 2026-12-17 — **Tarea 10.4: identidad por usuario.** `client/identity.py` (Ed25519), `client/net/peer_auth.py` (firma/verificación con el `binding` del canal, TOFU en `peer_keys`, BD v3), mensaje `auth` y campos `id`/`sig` en `hello`; el listener verifica antes de gastar el token y el conector verifica al aceptador; descargas fallan con «posible suplantación» y la GUI muestra aviso + huellas en Ajustes → Usuarios. 473 tests (9 nuevos, incluido extremo a extremo con cambio de clave) y `ruff` limpio. Sigue sin proteger el primer contacto (comparar huellas) ni la pérdida de `identity.key`. Hace falta que los dos extremos tengan esta versión.

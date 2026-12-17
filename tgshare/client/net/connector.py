@@ -11,9 +11,10 @@ from collections import deque
 from dataclasses import dataclass
 
 from ...common import protocol as P
-from ...common.framing import send
+from ...common.framing import recv, send
 from ...common.secure import SecureError, SecureReader, SecureWriter, open_channel
 from .hub_client import HubClient
+from .peer_auth import ACCEPTOR, OPENER, IdentityError, PeerAuth
 from .peer_listener import PeerListener
 
 log = logging.getLogger(__name__)
@@ -46,8 +47,9 @@ class Connector:
         direct_timeout: float = 5.0,
         reverse_timeout: float = 8.0,
         relay_timeout: float = 10.0,
+        auth: PeerAuth | None = None,
     ):
-        self.hub, self.listener = hub, listener
+        self.hub, self.listener, self.auth = hub, listener, auth
         self.info_timeout, self.direct_timeout = info_timeout, direct_timeout
         self.reverse_timeout, self.relay_timeout = reverse_timeout, relay_timeout
         self._info: dict[str, deque[asyncio.Future]] = {}
@@ -74,7 +76,7 @@ class Connector:
             try:
                 opening = asyncio.open_connection(info.ip, info.port)
                 r, w = await asyncio.wait_for(opening, self.direct_timeout)
-                return PeerConn(*await self._secure(r, w, tok), "direct")
+                return PeerConn(*await self._secure(r, w, tok, info.user), "direct")
             except (OSError, TimeoutError, SecureError, asyncio.IncompleteReadError) as e:
                 log.info("conexión directa con %s fallida: %s", user, e)
 
@@ -84,6 +86,9 @@ class Connector:
             try:
                 r, w = await asyncio.wait_for(fut, self.reverse_timeout)
                 return PeerConn(r, w, "reverse")
+            except IdentityError:
+                self.listener.forget(tok)
+                raise
             except (TimeoutError, asyncio.CancelledError) as e:
                 if isinstance(e, asyncio.CancelledError) and not fut.cancelled():
                     raise
@@ -98,7 +103,7 @@ class Connector:
                 host, port = await asyncio.wait_for(fut, self.relay_timeout)
                 r, w = await asyncio.wait_for(asyncio.open_connection(host, port), self.direct_timeout)
                 await send(w, P.RelayHello(tok, "D").to_dict())
-                return PeerConn(*await self._secure(r, w, tok, self.relay_timeout), "relay")
+                return PeerConn(*await self._secure(r, w, tok, info.user, self.relay_timeout), "relay")
             except (OSError, TimeoutError, ConnectFailed, SecureError, asyncio.IncompleteReadError) as e:
                 log.info("relay con %s fallido: %s", user, e)
             finally:
@@ -106,13 +111,22 @@ class Connector:
 
         raise ConnectFailed(user)
 
-    async def _secure(self, r: asyncio.StreamReader, w: asyncio.StreamWriter, tok: str,
+    async def _secure(self, r: asyncio.StreamReader, w: asyncio.StreamWriter, tok: str, user: str,
                       timeout: float | None = None,  # noqa: ASYNC109
                       ) -> tuple[SecureReader, SecureWriter]:
         """Abre el canal cifrado (ligado al token), manda el `hello` dentro y cierra el socket si falla."""
         try:
             sr, sw = await (open_channel(r, w, tok) if timeout is None else open_channel(r, w, tok, timeout))
-            await send(sw, P.Hello(P.PROTOCOL_VERSION, self.me, tok).to_dict())
+            ident = self.auth.sign(OPENER, sr.binding) if self.auth else ("", "")
+            await send(sw, P.Hello(P.PROTOCOL_VERSION, self.me, tok, *ident).to_dict())
+            if self.auth is not None:  # el otro extremo también tiene que demostrar quién es
+                try:
+                    msg = P.parse_peer(await asyncio.wait_for(recv(sr), self.direct_timeout + 5))
+                except (P.ProtocolError, ValueError) as e:
+                    raise IdentityError(user, "missing") from e
+                if not isinstance(msg, P.Auth):
+                    raise IdentityError(user, "missing")
+                await self.auth.verify(user, ACCEPTOR, sr.binding, msg.id, msg.sig)
             return sr, sw
         except BaseException:
             w.close()
@@ -156,8 +170,10 @@ class Connector:
                 log.info("no pude conectar con %s para la conexión inversa: %s", m.from_, e)
                 return
             try:
-                sr, sw = await self._secure(r, w, m.tok)
+                sr, sw = await self._secure(r, w, m.tok, m.from_)
                 await self.listener.on_peer(sr, sw, m.from_)
+            except IdentityError as e:
+                log.warning("identidad rechazada (%s)", e)
             except (OSError, ConnectionError, TimeoutError, asyncio.IncompleteReadError):
                 pass
             finally:

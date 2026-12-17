@@ -72,9 +72,25 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.ignored_group = Adw.PreferencesGroup(title="Usuarios ignorados",
                                                   description="No verás sus resultados ni descargarás de ellos.")
         page.add(self.ignored_group)
+        mine = Adw.PreferencesGroup(
+            title="Tu identidad",
+            description="Demuestra a los demás que eres tú, aunque el servidor mienta. Compara esta huella con "
+                        "la que ve tu amigo (por teléfono, en persona…) la primera vez que habléis. "
+                        "No pierdas el archivo identity.key: si cambia, los demás verán un aviso.")
+        row = Adw.ActionRow(title="Tu huella", subtitle=ctx.app.my_fingerprint())
+        row.set_subtitle_selectable(True)
+        mine.add(row)
+        page.add(mine)
+        self.keys_group = Adw.PreferencesGroup(
+            title="Huellas de otros usuarios",
+            description="Se fijan la primera vez que conectas con alguien. Si la clave de alguien cambia, se "
+                        "bloquea la conexión: bórrala aquí solo si sabes que es legítimo (p. ej. reinstaló).")
+        page.add(self.keys_group)
         self.add(page)
         self._ignored_rows: list[Adw.ActionRow] = []
+        self._key_rows: list[Adw.ActionRow] = []
         ctx.run(ctx.app.db.list_ignored(), self._show_ignored)
+        ctx.run(ctx.app.known_fingerprints(), self._show_keys)
         self.connect("close-request", self._on_close)
 
     def _show_ignored(self, users: set[str]) -> None:
@@ -89,6 +105,23 @@ class SettingsDialog(Adw.PreferencesWindow):
             row.add_suffix(b)
             self.ignored_group.add(row)
             self._ignored_rows.append(row)
+
+    def _show_keys(self, keys: list[tuple[str, str]]) -> None:
+        for r in self._key_rows:
+            self.keys_group.remove(r)
+        self._key_rows = []
+        for user, fp in keys:
+            row = Adw.ActionRow(title=user, subtitle=fp)
+            row.set_subtitle_selectable(True)
+            b = Gtk.Button(label="Olvidar", valign=Gtk.Align.CENTER)
+            b.connect("clicked", lambda _b, u=user: self.ctx.run(self._forget(u), self._show_keys))
+            row.add_suffix(b)
+            self.keys_group.add(row)
+            self._key_rows.append(row)
+
+    async def _forget(self, user: str) -> list[tuple[str, str]]:
+        await self.ctx.app.forget_peer_key(user)
+        return await self.ctx.app.known_fingerprints()
 
     async def _unignore(self, user: str) -> set[str]:
         await self.ctx.app.set_ignored(user, False)

@@ -14,7 +14,7 @@ from ..common.names import safe_dirname
 from .search_query import build_fts_query
 from .telegram.source import KINDS, TgChat, TgFile
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DEFAULT_TYPES = "document,audio,video"
 LOCAL_BASE = -(2**50)  # ids de «chat» de las carpetas locales: lejos de los de Telegram
 
@@ -105,8 +105,17 @@ CREATE TABLE wish_seen(
 );
 """
 
+# Fase 10.4: claves de identidad de otros usuarios, fijadas en el primer contacto.
+SCHEMA_V3 = """
+CREATE TABLE peer_keys(
+  user       TEXT PRIMARY KEY COLLATE NOCASE,
+  pub        TEXT NOT NULL,
+  first_seen TEXT NOT NULL
+);
+"""
+
 # Migraciones: MIGRATIONS[n] lleva de la versión n-1 a la n. La versión 1 es el esquema inicial.
-MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2}
+MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3}
 
 
 def _now() -> str:
@@ -330,6 +339,27 @@ class Database:
             old_f, new_f = folder_name(chat["alias"], chat["title"]), folder_name(new_alias, chat["title"])
             if old_f != new_f:
                 await self._refresh_fts_folder(chat_id, old_f, new_f)
+
+    # ---------- identidades de otros usuarios (TOFU) ----------
+    async def get_peer_key(self, user: str) -> str | None:
+        cur = await self.conn.execute("SELECT pub FROM peer_keys WHERE user=?", (user,))
+        row = await cur.fetchone()
+        return row["pub"] if row else None
+
+    async def pin_peer_key(self, user: str, pub: str) -> str:
+        """Fija la clave si no había ninguna; devuelve la que queda fijada (la de la primera vez)."""
+        await self.conn.execute("INSERT OR IGNORE INTO peer_keys(user, pub, first_seen) VALUES(?,?,?)",
+                                (user, pub, _now()))
+        await self.conn.commit()
+        return await self.get_peer_key(user) or pub
+
+    async def forget_peer_key(self, user: str) -> None:
+        await self.conn.execute("DELETE FROM peer_keys WHERE user=?", (user,))
+        await self.conn.commit()
+
+    async def list_peer_keys(self) -> list[tuple[str, str]]:
+        cur = await self.conn.execute("SELECT user, pub FROM peer_keys ORDER BY user")
+        return [(r["user"], r["pub"]) for r in await cur.fetchall()]
 
     async def migrate_chat(self, old_id: int, new_id: int) -> bool:
         """El grupo `old_id` pasó a ser el supergrupo `new_id`: éste hereda shared/alias/types y el viejo

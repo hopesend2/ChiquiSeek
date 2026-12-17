@@ -25,10 +25,12 @@ búsquedas a tu **lista de deseos** para que se repitan solas.
    red, no solo a sus miembros. Puede violar la confianza del grupo y derechos de terceros; eres responsable de
    lo que compartes. Los chats con contenido protegido nunca se comparten.
 3. **Las transferencias entre usuarios van cifradas** (X25519 + ChaCha20-Poly1305, ligadas al token que reparte
-   el hub): quien escuche la red, y el propio relé, solo ven bytes ilegibles. **Límite:** el operador del hub
-   conoce ese token, así que un hub malicioso podría hacerse pasar por el otro usuario en una conexión concreta;
-   no compartas con un hub en el que no confíes. La versión sin cifrar (anterior a la Fase 10) ya no es
-   compatible: todos los usuarios deben actualizar a la vez.
+   el hub): quien escuche la red, y el propio relé, solo ven bytes ilegibles. Además cada usuario tiene una
+   **clave de identidad** (`identity.key`, no la pierdas ni la compartas) que se fija la primera vez que
+   conectas con alguien, como en SSH: si luego cambia, la conexión se bloquea y se te avisa, así ni el hub puede
+   hacerse pasar por un usuario que ya conoces. **Límite:** si el hub mintiera justo en el primer contacto con
+   alguien, se fijaría una clave falsa; para estar seguro compara vuestras *huellas* (Ajustes → Usuarios) por
+   otra vía. La versión anterior (sin cifrado) ya no es compatible: todos deben actualizar a la vez.
 4. **Tu IP.** Para conectar directamente, los otros usuarios ven tu IP. La contraseña de tu cuenta tgshare no
    se guarda en el disco: se pide en cada arranque.
 5. **`api_id` propio.** Cada usuario crea el suyo en <https://my.telegram.org> → «API development tools». El

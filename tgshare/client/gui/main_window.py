@@ -9,7 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
-from ..events import HubStatus, PortStatus, SharesChanged, TelegramStatus  # noqa: E402
+from ..events import HubStatus, KeyChanged, PortStatus, SharesChanged, TelegramStatus  # noqa: E402
 from .browse_tab import BrowseTab  # noqa: E402
 from .chat_tab import ChatTab  # noqa: E402
 from .context import GuiContext  # noqa: E402
@@ -90,6 +90,9 @@ class MainWindow(Adw.ApplicationWindow):
         ctx.on(TelegramStatus, lambda e: self._set_tg(e.state))
         ctx.on(PortStatus, lambda e: self.port_l.set_text(
             PORT_TEXT.get(e.status, e.status) + (f" {e.port}" if e.port else "")))
+        ctx.on(KeyChanged, lambda e: ctx.toast(
+            f"⚠ La clave de {e.user} ha cambiado ({e.old_fp} → {e.new_fp}). Conexión bloqueada: "
+            "podría ser una suplantación. Ajustes → Usuarios para revisarla."))
         ctx.on(SharesChanged, lambda _e: self._count_files())
         self._set_tg(ctx.app.tg_state)
         self._sync_initial()

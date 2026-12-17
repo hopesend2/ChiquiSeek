@@ -61,6 +61,10 @@ def _keys(priv: X25519PrivateKey, peer_pub: bytes, tok: str, pub_open: bytes,
     return okm[:32], okm[32:]  # abridor→aceptador, aceptador→abridor
 
 
+def _binding(tid: bytes, pub_open: bytes, pub_accept: bytes) -> bytes:
+    return hashlib.sha256(b"tgshare-binding\0" + tid + pub_open + pub_accept).digest()
+
+
 def _nonce(n: int) -> bytes:
     return b"\0\0\0\0" + n.to_bytes(8, "big")
 
@@ -68,8 +72,9 @@ def _nonce(n: int) -> bytes:
 class SecureWriter:
     """Imita la parte de `asyncio.StreamWriter` que usa el resto del código."""
 
-    def __init__(self, inner: asyncio.StreamWriter, key: bytes):
+    def __init__(self, inner: asyncio.StreamWriter, key: bytes, binding: bytes = b""):
         self._w, self._aead, self._n = inner, ChaCha20Poly1305(key), 0
+        self.binding = binding  # resumen de este canal concreto: las firmas de identidad lo cubren
 
     def write(self, data: bytes) -> None:
         mv = memoryview(data)
@@ -97,8 +102,9 @@ class SecureWriter:
 class SecureReader:
     """Imita lo que usa el resto del código de `asyncio.StreamReader` (`read`, `readexactly`)."""
 
-    def __init__(self, inner: asyncio.StreamReader, key: bytes):
+    def __init__(self, inner: asyncio.StreamReader, key: bytes, binding: bytes = b""):
         self._r, self._aead, self._n = inner, ChaCha20Poly1305(key), 0
+        self.binding = binding
         self._buf = bytearray()
         self._eof = False
 
@@ -165,7 +171,8 @@ async def open_channel(r: asyncio.StreamReader, w: asyncio.StreamWriter, tok: st
     except asyncio.IncompleteReadError as e:
         raise SecureError("el otro extremo cerró durante el intercambio de claves") from e
     k_oa, k_ao = _keys(priv, theirs, tok, mine, theirs)
-    return SecureReader(r, k_ao), SecureWriter(w, k_oa)
+    bind = _binding(tok_id(tok), mine, theirs)
+    return SecureReader(r, k_ao, bind), SecureWriter(w, k_oa, bind)
 
 
 async def accept_channel(r: asyncio.StreamReader, w: asyncio.StreamWriter,
@@ -189,4 +196,5 @@ async def accept_channel(r: asyncio.StreamReader, w: asyncio.StreamWriter,
     k_oa, k_ao = _keys(priv, their_pub, tok, their_pub, mine)
     w.write(mine)
     await w.drain()
-    return SecureReader(r, k_oa), SecureWriter(w, k_ao), tok
+    bind = _binding(head[4:4 + TOKID_LEN], their_pub, mine)
+    return SecureReader(r, k_oa, bind), SecureWriter(w, k_ao, bind), tok

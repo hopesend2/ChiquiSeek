@@ -13,9 +13,10 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from ...common.framing import FrameTooLarge, recv
-from ...common.protocol import PROTOCOL_VERSION, Hello, ProtocolError, parse_peer
+from ...common.framing import FrameTooLarge, recv, send
+from ...common.protocol import PROTOCOL_VERSION, Auth, Hello, ProtocolError, parse_peer
 from ...common.secure import SecureError, accept_channel, tok_id
+from .peer_auth import ACCEPTOR, OPENER, IdentityError, PeerAuth
 
 log = logging.getLogger(__name__)
 
@@ -40,8 +41,9 @@ class Expectation:
 
 class PeerListener:
     def __init__(self, on_peer: PeerHandler, clock: Callable[[], float] = time.monotonic, ttl: float = 60.0,
-                 expect_wait: float = EXPECT_WAIT):
+                 expect_wait: float = EXPECT_WAIT, auth: PeerAuth | None = None):
         self.on_peer, self._clock, self.ttl, self.expect_wait = on_peer, clock, ttl, expect_wait
+        self.auth = auth  # sin él no se comprueba la identidad (solo pruebas)
         self._expect: dict[str, Expectation] = {}
         self._server: asyncio.Server | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -135,6 +137,16 @@ class PeerListener:
             if exp is None:
                 log.debug("hello con token o usuario que no cuadran: se cierra")
                 return
+            if self.auth is not None:
+                try:
+                    await self.auth.verify(exp.user, OPENER, r.binding, hello.id, hello.sig)
+                except IdentityError as e:
+                    log.warning("identidad rechazada (%s)", e)
+                    if exp.kind == "reverse" and exp.future is not None and not exp.future.done():
+                        exp.future.set_exception(e)  # que D sepa el motivo sin esperar al tiempo límite
+                        self._expect.pop(exp.tok, None)
+                    return
+                await send(w2, Auth(*self.auth.sign(ACCEPTOR, r.binding)).to_dict())
             del self._expect[exp.tok]  # un token vale para una sola conexión
             if exp.kind == "reverse":
                 if exp.future is not None and not exp.future.done():

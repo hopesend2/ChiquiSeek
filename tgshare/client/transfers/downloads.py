@@ -24,6 +24,7 @@ from ...common.names import confine
 from ..db import Database
 from ..events import EventBus, TransferUpdate
 from ..net.connector import ConnectFailed, PeerConn, PeerOffline
+from ..net.peer_auth import IdentityError
 from .throttle import RateLimiter
 
 log = logging.getLogger(__name__)
@@ -230,6 +231,12 @@ class DownloadManager:
             conn = await self._connect(row["peer"])
         except PeerOffline:
             return (_Outcome.SWITCH if row["alts"] else _Outcome.RETRY), "usuario desconectado"
+        except IdentityError as e:
+            if row["alts"]:
+                return _Outcome.SWITCH, f"identidad de {e.user} no verificada ({e.reason})"
+            if e.reason == "changed":
+                return await self._fail(did, "la clave del usuario ha cambiado: posible suplantación")
+            return await self._fail(did, "no se pudo verificar la identidad del usuario")
         except (ConnectFailed, OSError, TimeoutError, ConnectionError) as e:
             return (_Outcome.SWITCH if row["alts"] else _Outcome.RETRY), f"sin conexión con el peer ({e})"
         try:

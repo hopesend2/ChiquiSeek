@@ -90,6 +90,15 @@ class TelegramStatus:
 
 
 @dataclass
+class KeyChanged:
+    """La clave de identidad de `user` no coincide con la que fijamos al conocerle: conexión bloqueada."""
+
+    user: str
+    old_fp: str
+    new_fp: str
+
+
+@dataclass
 class PortStatus:
     status: str  # upnp | failed | disabled | no_listener
     port: int = 0

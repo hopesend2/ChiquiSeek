@@ -29,6 +29,7 @@ class ProtocolError(ValueError):
 
 
 MAX_TOK = 64
+MAX_KEY = 128  # clave pública / firma Ed25519 en base64
 MAX_NAME = 24
 
 
@@ -450,6 +451,25 @@ class Hello(Message):
     v: int
     user: str
     tok: str
+    id: str = ""   # clave pública de identidad (base64), Fase 10.4
+    sig: str = ""  # firma del canal con esa clave
+
+    def validate(self) -> None:
+        if len(self.id) > MAX_KEY or len(self.sig) > MAX_KEY:
+            raise ProtocolError("identidad demasiado larga")
+
+
+@dataclass
+class Auth(Message):
+    """Respuesta del que ACEPTA el canal: demuestra quién es (misma firma que el hello, con otro rol)."""
+
+    T: ClassVar[str] = "auth"
+    id: str
+    sig: str
+
+    def validate(self) -> None:
+        if not (1 <= len(self.id) <= MAX_KEY and 1 <= len(self.sig) <= MAX_KEY):
+            raise ProtocolError("identidad inválida")
 
 
 @dataclass
@@ -509,7 +529,7 @@ HUB_MESSAGES: dict[str, type[Message]] = {
     )
 }
 PEER_MESSAGES: dict[str, type[Message]] = {
-    c.T: c for c in (Hello, Xfer, Denied, Queued, Ready)
+    c.T: c for c in (Hello, Auth, Xfer, Denied, Queued, Ready)
 }
 
 

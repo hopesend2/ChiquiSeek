@@ -165,7 +165,7 @@ Guarda al cerrar. Tres páginas con icono: [General](ui/ajustes-general.png) ·
   UPnP (interruptor), servidor hub (URL `wss://…`; cambios de red se aplican al reiniciar).
 - **Transferencias → Límites:** subidas simultáneas, descargas simultáneas, velocidad de subida y de bajada
   (KB/s, 0 = sin límite), límite diario de lectura de Telegram (GB), caché (GB), repetir deseos cada N min.
-- **Usuarios:** lista de ignorados, cada uno con «Dejar de ignorar».
+- **Usuarios:** lista de ignorados (cada uno con «Dejar de ignorar»); **Tu identidad** (huella propia seleccionable) y **Huellas de otros usuarios** (cada una con «Olvidar»).
 
 ## 12. Otros elementos
 

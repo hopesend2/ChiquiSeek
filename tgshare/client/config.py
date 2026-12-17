@@ -59,6 +59,10 @@ class Paths:
         return self.data_dir / "telegram.session"
 
     @property
+    def identity(self) -> Path:
+        return self.data_dir / "identity.key"
+
+    @property
     def cache(self) -> Path:
         return self.data_dir / "cache"
 

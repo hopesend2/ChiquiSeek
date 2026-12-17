@@ -15,8 +15,10 @@ from urllib.parse import urlsplit
 from .config import Config, Paths, save_config
 from .db import Database
 from .events import EventBus, PortStatus, SearchResults, SharesChanged, TelegramStatus, WishHit
+from .identity import Identity, fingerprint_b64
 from .net.connector import Connector
 from .net.hub_client import HubClient, LoginRejected
+from .net.peer_auth import PeerAuth
 from .net.peer_listener import PeerListener
 from .net.upnp import UpnpMapper
 from .shares.export import export_items
@@ -102,7 +104,9 @@ class App:
             self.db, _NoStreamer(self.cache), self.bus, max_uploads=self.cfg.max_uploads,
             daily_limit_bytes=self.cfg.tg_daily_limit_gb * GB, speed_kbps=self.cfg.upload_speed_kbps)
         await self.uploads.load_usage()
-        self.listener = PeerListener(self.uploads.serve)
+        self.identity = Identity.load_or_create(self.paths.identity)
+        self.peer_auth = PeerAuth(self.identity, self.db, self.bus)
+        self.listener = PeerListener(self.uploads.serve, auth=self.peer_auth)
         await self.listener.start("0.0.0.0", self.cfg.peer_port)
         self.upnp = self._upnp_factory(
             self.listener.port, enabled=self.cfg.upnp,
@@ -275,7 +279,7 @@ class App:
         hub = HubClient(self.cfg.hub_url, username, password, self.db, self.tree, self.bus,
                         peer_port=self.listener.port, register=register, slots=self.uploads.slots_free,
                         queue=self.uploads.queue_len, backoff=self._hub_backoff)
-        connector = Connector(hub, self.listener)
+        connector = Connector(hub, self.listener, auth=self.peer_auth)
         hub.start()
         try:
             await hub.wait_connected(timeout)
@@ -284,6 +288,7 @@ class App:
             await hub.stop()
             raise
         self.hub, self.connector = hub, connector
+        self.peer_auth.me = hub.user or username
         self.downloads = DownloadManager(
             self.db, connector.connect, self.paths.download_dir(self.cfg), self.bus,
             max_downloads=self.cfg.max_downloads, speed_kbps=self.cfg.download_speed_kbps)
@@ -431,6 +436,17 @@ class App:
             self.downloads.limiter.rate = new.download_speed_kbps * 1024
             self.downloads.dir = self.paths.download_dir(new)
         return restart
+
+    # ───────────── identidad ─────────────
+    def my_fingerprint(self) -> str:
+        return self.identity.fingerprint
+
+    async def known_fingerprints(self) -> list[tuple[str, str]]:
+        return [(u, fingerprint_b64(pub)) for u, pub in await self.db.list_peer_keys()]
+
+    async def forget_peer_key(self, user: str) -> None:
+        """Olvida la clave de `user` (p. ej. porque reinstaló): la próxima vez se fija de nuevo."""
+        await self.db.forget_peer_key(user)
 
     async def status(self) -> dict[str, Any]:
         t = await self.tree.totals()
