@@ -38,15 +38,13 @@ class SettingsDialog(Adw.PreferencesWindow):
         g.add(self.dl_dir)
         page.add(g)
 
-        g = Adw.PreferencesGroup(title="Red", description="Los cambios de puerto, UPnP y hub se aplican al "
+        g = Adw.PreferencesGroup(title="Red", description="Los cambios de puerto y UPnP se aplican al "
                                  "reiniciar ChiquiSeek.")
         self.port = _spin("Puerto de escucha", cfg.peer_port, 0, 65535, "0 = elegir uno libre automáticamente")
         self.upnp = Adw.SwitchRow(title="Abrir el puerto con UPnP", subtitle="Permite que otros se conecten "
                                   "directamente a ti")
         self.upnp.set_active(cfg.upnp)
-        self.hub = Adw.EntryRow(title="Servidor (hub)")
-        self.hub.set_text(cfg.hub_url)
-        for w in (self.port, self.upnp, self.hub):
+        for w in (self.port, self.upnp):
             g.add(w)
         page.add(g)
         self.add(page)
@@ -193,12 +191,12 @@ class SettingsDialog(Adw.PreferencesWindow):
             self.ctx.app.cfg, download_dir="" if folder == str(base) and not self.original.download_dir else folder,
             slsk_enabled=self.slsk_on.get_active(), slsk_username=self.slsk_user.get_text().strip(),
             slsk_port=int(self.slsk_port.get_value()),
-            peer_port=int(self.port.get_value()), upnp=self.upnp.get_active(), hub_url=self.hub.get_text().strip(),
+            peer_port=int(self.port.get_value()), upnp=self.upnp.get_active(),
             max_uploads=int(self.up_slots.get_value()), max_downloads=int(self.down_slots.get_value()),
             upload_speed_kbps=int(self.up_speed.get_value()), download_speed_kbps=int(self.down_speed.get_value()),
             tg_daily_limit_gb=int(self.daily.get_value()), cache_max_gb=int(self.cache.get_value()), wish_interval_min=int(self.wish_every.get_value()))
         if new != self.ctx.app.cfg:
             self.ctx.run(self.ctx.app.apply_settings(new),
                          lambda restart: self.ctx.toast("Guardado. Reinicia ChiquiSeek para aplicar los puertos, "
-                                                        "UPnP, hub o caché." if restart else "Ajustes guardados."))
+                                                        "UPnP o caché." if restart else "Ajustes guardados."))
         return False

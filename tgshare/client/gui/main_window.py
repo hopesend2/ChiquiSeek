@@ -9,7 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
-from ..events import HubStatus, KeyChanged, PortStatus, SharesChanged, SlskStatus, TelegramStatus  # noqa: E402
+from ..events import KeyChanged, PortStatus, SharesChanged, SlskStatus, TelegramStatus  # noqa: E402
 from .browse_tab import BrowseTab  # noqa: E402
 from .chat_tab import ChatTab  # noqa: E402
 from .context import GuiContext  # noqa: E402
@@ -62,11 +62,9 @@ class MainWindow(Adw.ApplicationWindow):
         menu.append("Cuenta y Telegram…", "win.wizard")
         menu.append("Salir", "win.quit")
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu))
-        self.hub_l = StatusPill("ChiquiSeek: desconectado", "err")
         self.slsk_l = StatusPill("Soulseek: desactivado", "warn")
         self.tg_l = StatusPill(TG_TEXT["no_api"], "warn")
         header.pack_end(self.tg_l)
-        header.pack_end(self.hub_l)
         header.pack_end(self.slsk_l)
         for name, fn in [("settings", lambda *_: SettingsDialog(self, ctx).present()),
                          ("wizard", lambda *_: self.show_wizard("api")), ("quit", lambda *_: quit_())]:
@@ -88,7 +86,6 @@ class MainWindow(Adw.ApplicationWindow):
         self.overlay.set_child(view)
         self.set_content(self.overlay)
 
-        ctx.on(HubStatus, self._on_hub)
         ctx.on(SlskStatus, self._on_slsk)
         ctx.on(TelegramStatus, lambda e: self._set_tg(e.state))
         ctx.on(PortStatus, lambda e: self.port_l.set_text(
@@ -107,9 +104,6 @@ class MainWindow(Adw.ApplicationWindow):
     def _sync_initial(self) -> None:
         """Los eventos pudieron emitirse antes de crear la ventana: lee el estado actual del núcleo."""
         app = self.ctx.app
-        hub = app.hub
-        if hub is not None and hub.connected.is_set():
-            self._on_hub(HubStatus(True, hub.user, hub.ip))
         port = app.listener.port if app.listener else 0
         status = app.upnp.status if app.upnp else None
         if status:
@@ -118,13 +112,6 @@ class MainWindow(Adw.ApplicationWindow):
     def _set_tg(self, state: str) -> None:
         level = {"connected": "ok", "offline": "err"}.get(state, "warn")
         self.tg_l.set_state(TG_TEXT.get(state, state), level)
-
-    def _on_hub(self, e: HubStatus) -> None:
-        if e.connected:
-            self.hub_l.set_state(f"ChiquiSeek: {e.user}", "ok")
-            self.hub_l.set_tooltip_text(f"Conectado al hub como {e.user}")
-        else:
-            self.hub_l.set_state("ChiquiSeek: desconectado" + (f" ({e.reason})" if e.reason else ""), "err")
 
     def _on_slsk(self, e: SlskStatus | None) -> None:
         """`e` = None: lee el estado actual (los eventos pudieron emitirse antes de crear la ventana)."""

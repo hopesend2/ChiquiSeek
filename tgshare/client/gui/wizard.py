@@ -197,74 +197,24 @@ class Wizard(Adw.Window):
         self._call("password", self.ctx.app.sign_in_password(self.pw_row.get_text()),
                    lambda _r: self.go("account"))
 
-    # ───── 5. cuenta tgshare ─────
+    # ───── 5. cuenta de Soulseek ─────
     def _build_account(self) -> None:
         cfg = self.ctx.app.cfg
-        self.hub_row = Adw.EntryRow(title="Dirección del hub (wss://…)")
-        self.hub_row.set_text(cfg.hub_url)
-        # Como en SoulseekQt: con un hub por defecto el servidor queda oculto en «Avanzado».
-        self.advanced = Adw.ExpanderRow(title="Avanzado", subtitle="Elegir otra red (servidor hub)")
-        self.advanced.add_row(self.hub_row)
-        self.advanced.set_expanded(not cfg.hub_url)
-        self.user_row = Adw.EntryRow(title="Nombre de usuario")
-        self.user_row.set_text(cfg.username)
-        self.user_pw = Adw.PasswordEntryRow(title="Contraseña (6–128 caracteres)")
-        self.register_row = Adw.SwitchRow(title="Crear cuenta nueva", subtitle="Primera vez en esta red")
-        self.register_row.set_active(not cfg.username)
-        self.hub_switch = Adw.SwitchRow(title="Red ChiquiSeek (hub)", subtitle="La red privada de esta aplicación")
-        self.hub_switch.set_active(bool(cfg.hub_url))  # sin hub configurado, solo Soulseek por defecto
-        self.slsk_switch = Adw.SwitchRow(title="Red Soulseek", subtitle="La red pública de Soulseek, sin servidor "
-                                         "propio")
-        self.slsk_switch.set_active(cfg.slsk_enabled or not cfg.hub_url)
         self.slsk_user_row = Adw.EntryRow(title="Usuario de Soulseek")
         self.slsk_user_row.set_text(cfg.slsk_username)
-        self.slsk_pw_row = Adw.PasswordEntryRow(title="Contraseña de Soulseek (se crea la cuenta si el nombre está libre)")
-        self._hub_rows = [self.user_row, self.user_pw, self.register_row, self.advanced]
-        self._slsk_rows = [self.slsk_user_row, self.slsk_pw_row]
-        self.hub_switch.connect("notify::active", lambda *_: self._sync_net_rows())
-        self.slsk_switch.connect("notify::active", lambda *_: self._sync_net_rows())
-        self._page("account", "Tus redes",
-                   "Elige a qué redes entrar. Tu identidad en cada una es independiente y las contraseñas no se "
-                   "guardan en el disco.",
-                   [self.hub_switch, *self._hub_rows, self.slsk_switch, *self._slsk_rows], "Entrar",
-                   self._account_next)
-        self._sync_net_rows()
-
-    def _sync_net_rows(self) -> None:
-        for r in self._hub_rows:
-            r.set_sensitive(self.hub_switch.get_active())
-        for r in self._slsk_rows:
-            r.set_sensitive(self.slsk_switch.get_active())
+        self.slsk_pw_row = Adw.PasswordEntryRow(title="Contraseña de Soulseek")
+        self._page("account", "Tu cuenta de Soulseek",
+                   "Escribe el usuario y la contraseña con los que entrarás en Soulseek. Si el nombre está libre, "
+                   "se crea la cuenta. La contraseña no se guarda en el disco.",
+                   [self.slsk_user_row, self.slsk_pw_row], "Entrar", self._account_next)
 
     def _account_next(self) -> None:
         app = self.ctx.app
-        use_hub, use_slsk = self.hub_switch.get_active(), self.slsk_switch.get_active()
         err = self.errors["account"]
-        if not (use_hub or use_slsk):
-            return show_error(err, "Activa al menos una red.")
-        name, pw = self.user_row.get_text().strip(), self.user_pw.get_text()
-        if use_hub and (not name or not pw):
-            return show_error(err, "Escribe tu usuario y contraseña de ChiquiSeek.")
-        sname, spw = self.slsk_user_row.get_text().strip(), self.slsk_pw_row.get_text()
-        if use_slsk and (not sname or not spw):
+        name, pw = self.slsk_user_row.get_text().strip(), self.slsk_pw_row.get_text()
+        if not name or not pw:
             return show_error(err, "Escribe tu usuario y contraseña de Soulseek.")
-        if use_hub:
-            app.cfg.hub_url = self.hub_row.get_text().strip()
-        register = self.register_row.get_active()
-
-        async def run() -> None:
-            if use_hub:
-                await app.connect_hub(name, pw, register)
-            if use_slsk:
-                await app.connect_slsk(sname, spw)
-
-        def go() -> None:
-            self._call("account", run(), self._done)
-
-        if use_slsk:
-            ask_slsk_warning(self, self.ctx, go)
-        else:
-            go()
+        ask_slsk_warning(self, self.ctx, lambda: self._call("account", app.connect_slsk(name, pw), self._done))
 
     def _done(self, _res: object) -> None:
         self.close()
