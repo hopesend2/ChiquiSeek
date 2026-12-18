@@ -34,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
 
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
-        from gi.repository import Adw, GLib
+        from gi.repository import Adw, GLib, Gtk
     except (ImportError, ValueError) as e:
         print(MISSING_GTK + f"\nDetalle: {e!r}", file=sys.stderr)
         return 2
@@ -49,8 +49,20 @@ def main(argv: list[str] | None = None) -> int:
 
     paths = Paths(args.data_dir)
     paths.ensure()
-    setup_logging(paths.logs, level=logging.INFO)
+    # DEBUG: la app se está depurando. Los secretos se ocultan (SecretFilter) y las bibliotecas de red no bajan de INFO.
+    setup_logging(paths.logs, level=logging.DEBUG, console=sys.stderr is not None and not getattr(sys, "frozen", False))
+    log = logging.getLogger("tgshare.gui")
+    from .. import trace
+    trace.install_excepthooks()
+    n_traced = trace.trace_package("tgshare.client")
+    log.info("=== ChiquiSeek GUI arrancando · python %s · frozen=%s · exe=%s", sys.version.split()[0],
+             getattr(sys, "frozen", False), sys.executable)
+    log.info("argv=%s · datos=%s · logs=%s · métodos trazados=%d", sys.argv, paths.data_dir, paths.logs, n_traced)
+    log.info("GTK %s.%s.%s · libadwaita %s.%s.%s", Gtk.get_major_version(), Gtk.get_minor_version(),
+             Gtk.get_micro_version(), Adw.get_major_version(), Adw.get_minor_version(), Adw.get_micro_version())
     cfg = load_config(paths)
+    log.info("config: hub_url=%r username=%r slsk_enabled=%s slsk_username=%r api_id_set=%s",
+             cfg.hub_url, cfg.username, cfg.slsk_enabled, getattr(cfg, "slsk_username", ""), bool(cfg.api_id))
     if args.hub:
         cfg.hub_url = args.hub
 
@@ -95,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
             win.show_wizard(step or "account")
 
     gtk_app.connect("activate", activate)
+    gtk_app.connect("shutdown", lambda _a: log.info("GTK shutdown"))
     try:
         code = gtk_app.run([sys.argv[0]])
     finally:
@@ -103,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             logging.getLogger(__name__).exception("al cerrar")
         bridge.stop()
+    log.info("=== ChiquiSeek GUI terminado (código %s)", code)
     return code
 
 

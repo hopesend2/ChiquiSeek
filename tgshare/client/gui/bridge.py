@@ -30,6 +30,8 @@ class AsyncBridge:
 
     def _run(self) -> None:
         asyncio.set_event_loop(self.loop)
+        from ..trace import asyncio_exception_handler
+        self.loop.set_exception_handler(asyncio_exception_handler)
         self.loop.call_soon(self._started.set)
         self.loop.run_forever()
 

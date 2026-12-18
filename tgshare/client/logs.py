@@ -17,9 +17,11 @@ def setup_logging(logs_dir: Path, level: int = logging.INFO, console: bool = Tru
         h.close()
     root.setLevel(level)
     quiet_libraries(level)
+    for noisy in ("asyncio", "PIL", "urllib3", "charset_normalizer", "markdown_it"):
+        logging.getLogger(noisy).setLevel(max(level, logging.INFO))
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
     handlers: list[logging.Handler] = [
-        RotatingFileHandler(logs_dir / "tgshare.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+        RotatingFileHandler(logs_dir / "tgshare.log", maxBytes=10_000_000, backupCount=5, encoding="utf-8")
     ]
     if console:
         for stream in (sys.stdout, sys.stderr):
