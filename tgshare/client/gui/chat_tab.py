@@ -7,7 +7,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 from ..events import (  # noqa: E402
     HubStatus,
@@ -38,10 +38,23 @@ class ChatTab(Gtk.Box):
         side.append(self.room_entry)
         self.convs = Gtk.ListBox(css_classes=["navigation-sidebar"], vexpand=True)
         self.convs.connect("row-selected", self._on_selected)
-        side.append(Gtk.ScrolledWindow(child=self.convs, vexpand=True))
-        pub = Gtk.Button(label="Salas públicas…")
-        pub.connect("clicked", lambda _b: self.ctx.run(self.ctx.app.list_rooms(self.net)))
-        side.append(pub)
+        side.append(Gtk.ScrolledWindow(child=self.convs, vexpand=True, min_content_height=80))
+        # salas públicas: lista integrada (sin ventanas emergentes), como en SoulseekQt
+        head_pub = Gtk.Box(spacing=6)
+        head_pub.append(Gtk.Label(label="Salas públicas", xalign=0, hexpand=True, css_classes=["heading"]))
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic", css_classes=["flat"], tooltip_text="Actualizar la lista")
+        refresh.connect("clicked", lambda _b: self._refresh_rooms())
+        head_pub.append(refresh)
+        side.append(head_pub)
+        self.room_filter = Gtk.SearchEntry(placeholder_text="Filtrar salas…")
+        self.room_filter.connect("search-changed", lambda _e: self._show_rooms())
+        side.append(self.room_filter)
+        self.rooms_list = Gtk.ListBox(css_classes=["navigation-sidebar"], selection_mode=Gtk.SelectionMode.NONE,
+                                      activate_on_single_click=True)
+        self.rooms_list.connect("row-activated", self._on_room_activated)
+        side.append(Gtk.ScrolledWindow(child=self.rooms_list, vexpand=True, min_content_height=120))
+        self._rooms: dict[str, list[dict]] = {"tgshare": [], "slsk": []}
+        self.net_dd.connect("notify::selected", lambda *_a: (self._show_rooms(), self._refresh_rooms()))
         self.append(side)
         self.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 
@@ -147,18 +160,33 @@ class ChatTab(Gtk.Box):
         return (self.ctx.app.slsk if net == "slsk" else self.ctx.app.hub) is not None
 
     def _on_room_list(self, e: RoomListEvent) -> None:
-        dlg = Adw.MessageDialog(transient_for=self.window,
-                                heading="Salas públicas" + (" de Soulseek" if e.net == "slsk" else ""),
-                                body="" if e.rooms else "Ahora mismo no hay ninguna sala. ¡Crea la primera!")
-        if e.rooms:
-            box = Gtk.ListBox(css_classes=["boxed-list"])
-            for r in e.rooms:
-                row = Adw.ActionRow(title=r["name"], subtitle=f"{r['users']} usuario(s)", activatable=True)
-                row.connect("activated", lambda _r, name=r["name"], n=e.net: (dlg.close(), self.join_room(name, n)))
-                box.append(row)
-            dlg.set_extra_child(box)
-        dlg.add_response("close", "Cerrar")
-        dlg.present()
+        self._rooms[e.net if e.net in self._rooms else "tgshare"] = list(e.rooms)
+        self._show_rooms()
+
+    def _refresh_rooms(self) -> None:
+        if self._connected(self.net):
+            self.ctx.run(self.ctx.app.list_rooms(self.net))
+
+    def _show_rooms(self) -> None:
+        child = self.rooms_list.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.rooms_list.remove(child)
+            child = nxt
+        net, q = self.net, self.room_filter.get_text().strip().lower()
+        rooms = sorted((r for r in self._rooms[net] if q in r["name"].lower()),
+                       key=lambda r: (-int(r.get("users") or 0), r["name"].lower()))
+        for r in rooms[:300]:  # las redes grandes tienen miles de salas; el filtro busca entre todas
+            row = Gtk.ListBoxRow(tooltip_text=r["name"])
+            row.room = r["name"]
+            row.set_child(Gtk.Label(label=f"{r['name']}  ({r['users']})", xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                                    margin_top=4, margin_bottom=4, margin_start=8))
+            self.rooms_list.append(row)
+
+    def _on_room_activated(self, _box, row) -> None:
+        name = getattr(row, "room", None)
+        if name:
+            self.join_room(name, self.net)
 
     # ───── vista ─────
     def _changed(self, c: Conversation) -> None:
