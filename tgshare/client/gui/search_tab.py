@@ -1,6 +1,7 @@
 """Pestaña «Buscar»: una pestaña interna por búsqueda (PLAN.md 6.5)."""
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 
 import gi
@@ -11,10 +12,22 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from ..events import SearchResults  # noqa: E402
 from .context import GuiContext  # noqa: E402
-from .models import KIND_FILTERS, SearchModel, collect_files, search_rows  # noqa: E402
+from .models import (  # noqa: E402
+    KIND_FILTERS,
+    SearchModel,
+    SearchNode,
+    add_to_tree,
+    collect_files,
+    search_cells,
+    search_key,
+    search_rows,
+)
 from .widgets import Table, confirm  # noqa: E402
 
 MB = 1024 * 1024
+# Soulseek no avisa de cuándo termina una búsqueda (los usuarios van contestando): pasado este tiempo se da por
+# «terminada», pero los resultados tardíos siguen entrando.
+SEARCH_WINDOW = 30.0
 SIZE_FILTERS = [("Cualquier tamaño", 0), ("≥ 1 MB", MB), ("≥ 10 MB", 10 * MB), ("≥ 100 MB", 100 * MB),
                 ("≥ 1 GB", 1024 * MB)]
 
@@ -25,7 +38,7 @@ class SearchView(Gtk.Box):
     def __init__(self, tab: SearchTab, model: SearchModel):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.tab, self.model = tab, model
-        self._rebuild_id = 0
+        self.root = SearchNode("", level=-1)
         filters = Gtk.Box(spacing=6, margin_start=4, margin_end=4, margin_top=4)
         self.size_dd = Gtk.DropDown.new_from_strings([n for n, _ in SIZE_FILTERS])
         self.kind_dd = Gtk.DropDown.new_from_strings(list(KIND_FILTERS.values()))
@@ -33,11 +46,17 @@ class SearchView(Gtk.Box):
         self.kind_dd.connect("notify::selected", lambda *_: self._filters_changed())
         filters.append(self.size_dd)
         filters.append(self.kind_dd)
-        self.count = Gtk.Label(xalign=1, hexpand=True, css_classes=["dim-label"])
+        self.progress = Gtk.ProgressBar(hexpand=True, valign=Gtk.Align.CENTER, show_text=True, text="Buscando…")
+        filters.append(self.progress)
+        self.count = Gtk.Label(xalign=1, css_classes=["dim-label"])
         filters.append(self.count)
         self.append(filters)
+        self.page: Adw.TabPage | None = None  # la pestaña que muestra el indicador de «cargando»
+        self._t0 = time.monotonic()
+        self._timer = GLib.timeout_add(150, self._tick)
 
-        self.table = Table(tree=True, children_fn=search_rows)
+        # persistent + autoexpand: todo nace desplegado y los resultados nuevos se insertan sin tocar lo que ya hay
+        self.table = Table(tree=True, children_fn=search_rows, persistent=True, autoexpand=True)
         for i, (h, w, x) in enumerate([("Usuario / carpeta / archivo", 520, 0.0), ("Tamaño", 100, 1.0), ("Duración", 80, 1.0),
                         ("Huecos", 70, 1.0), ("Cola", 60, 1.0)]):
             self.table.text_col(h, i, width=w, expand=(i == 0), xalign=x)
@@ -45,29 +64,53 @@ class SearchView(Gtk.Box):
         self.table.set_menu(self._menu)
         self.append(self.table.widget)
 
+    def _tick(self) -> bool:
+        """Avanza la barra de progreso; al terminar la ventana de búsqueda la deja en «Búsqueda terminada»."""
+        if self.page is None:  # todavía no está en una pestaña
+            return GLib.SOURCE_CONTINUE
+        if self.get_root() is None:  # la pestaña se cerró
+            self._timer = 0
+            return GLib.SOURCE_REMOVE
+        elapsed = time.monotonic() - self._t0
+        self.page.set_loading(elapsed < SEARCH_WINDOW)
+        if elapsed < SEARCH_WINDOW:
+            self.progress.set_fraction(elapsed / SEARCH_WINDOW)
+            self.progress.set_text(f"Buscando… {int(SEARCH_WINDOW - elapsed) + 1} s")
+            return GLib.SOURCE_CONTINUE
+        self.progress.set_fraction(1.0)
+        self.progress.set_text("Búsqueda terminada")
+        self._timer = 0
+        return GLib.SOURCE_REMOVE
+
     def _filters_changed(self) -> None:
         self.model.min_size = SIZE_FILTERS[self.size_dd.get_selected()][1]
         self.model.kind = list(KIND_FILTERS)[self.kind_dd.get_selected()]
         self.rebuild()
 
     def add(self, r: SearchResults) -> None:
-        self.model.add(r)
-        self._schedule_rebuild()
-
-    def _schedule_rebuild(self) -> None:
-        """Llegan muchas respuestas seguidas: se agrupan para no reconstruir el árbol en cada una."""
-        if not self._rebuild_id:
-            self._rebuild_id = GLib.timeout_add(250, self._rebuild_timer)
-
-    def _rebuild_timer(self) -> bool:
-        self._rebuild_id = 0
-        self.rebuild()
-        return GLib.SOURCE_REMOVE
+        """Llegan resultados mientras buscas: se insertan en el árbol sin reconstruirlo, de modo que puedes plegar,
+        desplegar, seleccionar o descargar en cualquier momento."""
+        touched: dict[int, SearchNode] = {}
+        for row in self.model.add(r):
+            if not self.model.passes(row):
+                continue
+            created, ancestors = add_to_tree(self.root, row)
+            if created is not None:
+                parent, node = created
+                self.table.insert_tree_node(None if parent is self.root else parent, node, search_cells(node),
+                                            search_key)
+            for a in ancestors:
+                touched[id(a)] = a
+        for a in touched.values():
+            self.table.update_tree_node(a, search_cells(a))
+        self._count()
 
     def rebuild(self) -> None:
-        state = self.table.tree_state()
-        self.table.set_tree(search_rows(self.model.tree()))
-        self.table.restore_tree_state(state)
+        """Reconstruye desde cero (al cambiar los filtros); los nodos nacen desplegados."""
+        self.root = SearchNode("", level=-1)
+        for row in self.model.visible():
+            add_to_tree(self.root, row)
+        self.table.set_tree(search_rows(self.root))
         self._count()
 
     def _count(self) -> None:
@@ -124,6 +167,8 @@ class SearchTab(Gtk.Box):
             for tok in toks:
                 self.views[tok] = view
             page = self.tabs.append(view)
+            view.page = page
+            page.set_loading(True)
             page.set_title(view.model.title)
             self.tabs.set_selected_page(page)
             self.hint.set_visible(False)

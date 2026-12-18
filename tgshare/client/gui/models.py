@@ -166,18 +166,47 @@ class SearchModel:
     def title(self) -> str:
         return self.query if len(self.query) <= 20 else self.query[:19] + "…"
 
+    def passes(self, r: SearchRow) -> bool:
+        return r.size >= self.min_size and (not self.kind or r.kind == self.kind)
+
     def tree(self) -> SearchNode:
         return search_tree(self.visible())
 
 
 @dataclass
 class SearchNode(TreeNode):
-    """Nodo del árbol de resultados: nivel 0 = usuario, 1 = carpeta, 2 = archivo."""
+    """Nodo del árbol de resultados: nivel 0 = usuario, 1 = carpeta, 2 = archivo. `n` = archivos que cuelgan."""
 
     level: int = 0
     user: str = ""
     slots: int = 0
     queue: int = 0
+    n: int = 0
+
+
+def add_to_tree(root: SearchNode, r: SearchRow) -> tuple[tuple[SearchNode, SearchNode] | None, list[SearchNode]]:
+    """Mete un resultado en el árbol Usuario → Carpeta → Archivo. Devuelve:
+    - `(padre, nodo)` del nodo NUEVO más alto (lo único que hay que insertar en la vista; sus descendientes
+      cuelgan ya de él), o None si el archivo ya estaba;
+    - los ancestros cuyo contador de archivos ha cambiado."""
+    created: tuple[SearchNode, SearchNode] | None = None
+    u = root.children.get(r.user.casefold())
+    if u is None:
+        u = root.children[r.user.casefold()] = SearchNode(r.user, level=0, user=r.user, slots=r.slots,
+                                                          queue=r.queue)
+        created = (root, u)
+    f = u.children.get(r.folder)
+    if f is None:
+        f = u.children[r.folder] = SearchNode(r.folder or "(sin carpeta)", level=1, user=r.user)
+        created = created or (u, f)
+    if r.item["id"] in f.children:
+        return None, []
+    f.children[r.item["id"]] = SearchNode(r.name, item={**r.item, "_user": r.user}, level=2, user=r.user,
+                                          slots=r.slots, queue=r.queue)
+    created = created or (f, f.children[r.item["id"]])
+    u.n += 1
+    f.n += 1
+    return created, [u, f]
 
 
 def search_tree(rows: list[SearchRow]) -> SearchNode:
@@ -185,26 +214,28 @@ def search_tree(rows: list[SearchRow]) -> SearchNode:
     usuario que lo tiene (`_user`), de modo que se puede descargar sin más contexto."""
     root = SearchNode("", level=-1)
     for r in rows:
-        u = root.children.setdefault(r.user.casefold(), SearchNode(r.user, level=0, user=r.user,
-                                                                    slots=r.slots, queue=r.queue))
-        f = u.children.setdefault(r.folder, SearchNode(r.folder or "(sin carpeta)", level=1, user=r.user))
-        f.children[r.item["id"]] = SearchNode(
-            r.name, item={**r.item, "_user": r.user}, level=2, user=r.user, slots=r.slots, queue=r.queue)
+        add_to_tree(root, r)
     return root
 
 
+def search_cells(ch: SearchNode) -> list[str]:
+    """Celdas de un nodo: nombre, tamaño, duración, huecos y cola."""
+    if ch.level == 2:
+        return [ch.name, format_size(ch.item["size"]), format_duration(ch.item.get("dur")), str(ch.slots),
+                str(ch.queue)]
+    if ch.level == 0:
+        return [ch.name, f"{ch.n} archivos", "", str(ch.slots), str(ch.queue)]
+    return [ch.name, f"{ch.n} archivos", "", "", ""]
+
+
+def search_key(node: TreeNode) -> tuple[bool, str]:
+    """Orden de los hermanos: carpetas/usuarios primero, luego archivos; por nombre."""
+    return (not node.is_dir, node.name.casefold())
+
+
 def search_rows(node: TreeNode) -> list[tuple[TreeNode, list[str]]]:
-    """Hijos directos de `node` con las celdas: nombre, tamaño, duración, huecos y cola."""
-    out = []
-    for ch in node.sorted_children():
-        if ch.level == 2:
-            out.append((ch, [ch.name, format_size(ch.item["size"]), format_duration(ch.item.get("dur")),
-                             str(ch.slots), str(ch.queue)]))
-        elif ch.level == 0:
-            out.append((ch, [ch.name, f"{count_files(ch)} archivos", "", str(ch.slots), str(ch.queue)]))
-        else:
-            out.append((ch, [ch.name, f"{count_files(ch)} archivos", "", "", ""]))
-    return out
+    """Hijos directos de `node` con sus celdas."""
+    return [(ch, search_cells(ch)) for ch in node.sorted_children()]
 
 
 # ───────────────────────── árbol remoto / propio ─────────────────────────

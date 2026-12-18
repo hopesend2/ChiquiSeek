@@ -25,8 +25,18 @@ class Row(GObject.Object):
 class TreeRow(Row):
     """Fila de árbol: `data` es un `(TreeNode, [celdas])`."""
 
+    def __init__(self, data: Any):
+        super().__init__(data)
+        self.labels: dict[int, Gtk.Label] = {}  # columna → etiqueta que la muestra ahora mismo
+
     def cells(self) -> list[str]:
         return self.data[1]
+
+    def set_cells(self, cells: list[str]) -> None:
+        """Cambia el texto sin sustituir la fila (así no se pliega ni pierde la selección)."""
+        self.data = (self.data[0], cells)
+        for idx, label in self.labels.items():
+            label.set_text(cells[idx])
 
     @property
     def node(self):
@@ -46,12 +56,18 @@ class Table:
     Las filas son objetos con un método `cells() -> list[str]` (tabla) o `TreeRow` (árbol).
     """
 
-    def __init__(self, tree: bool = False, multi: bool = True, children_fn: Callable | None = None):
+    def __init__(self, tree: bool = False, multi: bool = True, children_fn: Callable | None = None,
+                 persistent: bool = False, autoexpand: bool = False):
+        """`persistent`: cada carpeta conserva su lista de hijos, de modo que se pueden insertar filas nuevas sin
+        reconstruir el árbol (ni plegar lo que el usuario tenga abierto). `autoexpand`: todo nace desplegado."""
         self.tree = tree
         self._children_fn = children_fn
+        self._persistent = persistent
+        self._stores: dict[int, Gio.ListStore] = {}
+        self._rows: dict[int, TreeRow] = {}
         self.store = Gio.ListStore.new(Row)
         if tree:
-            self.model = Gtk.TreeListModel.new(self.store, False, False, self._children)
+            self.model = Gtk.TreeListModel.new(self.store, False, autoexpand, self._children)
             base = self.model
         else:
             self.model = None
@@ -93,8 +109,17 @@ class Table:
                     item = item.get_item()
             cells = item.cells() if isinstance(item, TreeRow) else item.data.cells()
             label.set_text(cells[idx])
+            if isinstance(item, TreeRow):
+                item.labels[idx] = label
 
-        self._add(title, setup, bind, width, expand)
+        def unbind(_f, li: Gtk.ListItem) -> None:
+            item = li.get_item()
+            if isinstance(item, Gtk.TreeListRow):
+                item = item.get_item()
+            if isinstance(item, TreeRow):
+                item.labels.pop(idx, None)
+
+        self._add(title, setup, bind, width, expand, unbind)
 
     def widget_col(self, title: str, setup: Callable[[], Gtk.Widget], bind: Callable[[Gtk.Widget, Any], None],
                    width: int = -1, expand: bool = False) -> None:
@@ -102,10 +127,12 @@ class Table:
         self._add(title, lambda _f, li: li.set_child(setup()),
                   lambda _f, li: bind(li.get_child(), _unwrap(li.get_item())), width, expand)
 
-    def _add(self, title: str, setup, bind, width: int, expand: bool) -> None:
+    def _add(self, title: str, setup, bind, width: int, expand: bool, unbind=None) -> None:
         factory = Gtk.SignalListItemFactory()
         factory.connect("setup", setup)
         factory.connect("bind", bind)
+        if unbind is not None:
+            factory.connect("unbind", unbind)
         col = Gtk.ColumnViewColumn(title=title, factory=factory, resizable=True, expand=expand)
         if width > 0:
             col.set_fixed_width(width)
@@ -126,16 +153,49 @@ class Table:
             self.store.items_changed(pos, 1, 1)
 
     def set_tree(self, children: list[tuple[Any, list[str]]]) -> None:
-        self.store.splice(0, self.store.get_n_items(), [TreeRow(c) for c in children])
+        self._stores.clear()
+        self._rows.clear()
+        rows = [TreeRow(c) for c in children]
+        for r in rows:
+            self._rows[id(r.node)] = r
+        self.store.splice(0, self.store.get_n_items(), rows)
+
+    def insert_tree_node(self, parent: Any | None, node: Any, cells: list[str], key: Callable[[Any], Any]) -> None:
+        """Inserta `node` (ya colgado de `parent` en el modelo de datos) en su sitio ordenado. Solo con `persistent`.
+        Si el padre aún no se ha construido en la vista, no hace falta: saldrá de `node` al desplegarlo."""
+        store = self.store if parent is None else self._stores.get(id(parent))
+        if store is None:
+            return
+        row = TreeRow((node, cells))
+        self._rows[id(node)] = row
+        k, lo, hi = key(node), 0, store.get_n_items()
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if key(store.get_item(mid).node) < k:
+                lo = mid + 1
+            else:
+                hi = mid
+        store.insert(lo, row)
+
+    def update_tree_node(self, node: Any, cells: list[str]) -> None:
+        row = self._rows.get(id(node))
+        if row is not None:
+            row.set_cells(cells)
 
     def _children(self, item: Row) -> Gio.ListStore | None:
         from .models import tree_rows
 
         if not isinstance(item, TreeRow) or not item.node.is_dir:
             return None
+        if self._persistent and id(item.node) in self._stores:
+            return self._stores[id(item.node)]
         store = Gio.ListStore.new(Row)
         for c in (self._children_fn or tree_rows)(item.node):
-            store.append(TreeRow(c))
+            row = TreeRow(c)
+            self._rows[id(row.node)] = row
+            store.append(row)
+        if self._persistent:
+            self._stores[id(item.node)] = store
         return store
 
     def selected(self) -> list[Any]:
@@ -147,26 +207,6 @@ class Table:
             item = self.selection.get_item(pos)
             out.append(item.get_item() if isinstance(item, Gtk.TreeListRow) else item)
         return [_data(o) for o in out]
-
-    def tree_state(self) -> set[tuple[str, ...]]:
-        """Rutas (nombres desde la raíz) de las filas desplegadas; sirve para reconstruir sin plegarlo todo."""
-        keys: set[tuple[str, ...]] = set()
-        for i in range(self.model.get_n_items()):
-            row = self.model.get_row(i)
-            if row is not None and row.is_expandable() and row.get_expanded():
-                keys.add(_row_key(row))
-        return keys
-
-    def restore_tree_state(self, keys: set[tuple[str, ...]]) -> None:
-        """Vuelve a desplegar las filas de `keys` (los hijos se insertan tras su padre, así que basta una pasada)."""
-        if not keys:
-            return
-        i = 0
-        while i < self.model.get_n_items():
-            row = self.model.get_row(i)
-            if row is not None and row.is_expandable() and _row_key(row) in keys:
-                row.set_expanded(True)
-            i += 1
 
     def on_activate(self, cb: Callable[[Any], None], toggle_dirs: bool = False) -> None:
         """`toggle_dirs`: la activación (doble clic / Intro) de una carpeta la despliega o pliega en vez de llamar a `cb`."""
@@ -208,15 +248,6 @@ class Table:
         rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
         self._popover.set_pointing_to(rect)
         self._popover.popup()
-
-
-def _row_key(row: Gtk.TreeListRow) -> tuple[str, ...]:
-    parts: list[str] = []
-    r = row
-    while r is not None:
-        parts.append(r.get_item().node.name)
-        r = r.get_parent()
-    return tuple(reversed(parts))
 
 
 def _data(item: Any) -> Any:

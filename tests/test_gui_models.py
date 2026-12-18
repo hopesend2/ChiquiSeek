@@ -239,3 +239,24 @@ def test_arbol_de_busqueda_usuario_carpeta_archivo():
     assert len(collect_files(bob)) == 4 and len(collect_files(root)) == 5
     m.min_size = 2000  # los filtros reducen el árbol
     assert [c[0] for _n, c in search_rows(m.tree())] == ["Bob"]
+
+
+def test_arbol_de_busqueda_incremental():
+    from tgshare.client.events import SearchResults
+    from tgshare.client.gui.models import SearchModel, SearchNode, add_to_tree, search_cells
+
+    def it(path):
+        return {"net": "slsk", "id": "@@" + path, "path": path, "size": 10, "kind": "audio", "dur": 1}
+
+    m, root = SearchModel("t", "q"), SearchNode("", level=-1)
+    [a, b] = m.add(SearchResults("t", "Bob", [it("A/x.mp3"), it("A/y.mp3")], 1, 0))
+    created, anc = add_to_tree(root, a)
+    assert created == (root, root.children["bob"]) and [n.n for n in anc] == [1, 1]  # lo nuevo más alto: el usuario
+    created, anc = add_to_tree(root, b)
+    assert created[0].name == "A" and created[1].name == "y.mp3"  # carpeta ya existía: solo el archivo es nuevo
+    assert search_cells(root.children["bob"])[1] == "2 archivos"
+    assert add_to_tree(root, b) == (None, [])  # el mismo archivo otra vez: se ignora
+    [c] = m.add(SearchResults("t", "Bob", [it("B/z.mp3")], 1, 0))
+    created, _ = add_to_tree(root, c)
+    assert created[0].name == "Bob" and created[1].name == "B"  # carpeta nueva bajo un usuario existente
+    assert root.children["bob"].n == 3
