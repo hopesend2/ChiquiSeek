@@ -227,13 +227,13 @@ def test_arbol_de_busqueda_usuario_carpeta_archivo():
     root = m.tree()
     users = search_rows(root)
     assert [c[0] for _n, c in users] == ["ana", "Bob"]  # usuarios por nombre
-    assert users[1][1] == ["Bob", "4 archivos", "", "2", "1"]
+    assert users[1][1] == ["Bob", "4 archivos", "", "", "2", "1"]
     bob = users[1][0]
     folders = search_rows(bob)
     assert [c[0] for _n, c in folders] == ["Música/Jazz", "Música/Rock"]
     assert folders[1][1][1] == "3 archivos"
     files = search_rows(folders[1][0])
-    assert [c[0] for _n, c in files] == ["a.mp3", "b.mp3", "e.mp3"] and files[0][1][3:] == ["2", "1"]
+    assert [c[0] for _n, c in files] == ["a.mp3", "b.mp3", "e.mp3"] and files[0][1][4:] == ["2", "1"]
     # descargar una carpeta o un usuario entero recoge sus archivos, cada uno con su usuario
     assert {i["_user"].casefold() for i in collect_files(folders[1][0])} == {"bob"}
     assert len(collect_files(bob)) == 4 and len(collect_files(root)) == 5

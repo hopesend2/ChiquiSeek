@@ -218,14 +218,18 @@ def search_tree(rows: list[SearchRow]) -> SearchNode:
     return root
 
 
+def kbps_text(v: int | None) -> str:
+    return f"{v} kbps" if v else ""
+
+
 def search_cells(ch: SearchNode) -> list[str]:
     """Celdas de un nodo: nombre, tamaño, duración, huecos y cola."""
     if ch.level == 2:
-        return [ch.name, format_size(ch.item["size"]), format_duration(ch.item.get("dur")), str(ch.slots),
-                str(ch.queue)]
+        return [ch.name, format_size(ch.item["size"]), format_duration(ch.item.get("dur")),
+                kbps_text(ch.item.get("kbps")), str(ch.slots), str(ch.queue)]
     if ch.level == 0:
-        return [ch.name, f"{ch.n} archivos", "", str(ch.slots), str(ch.queue)]
-    return [ch.name, f"{ch.n} archivos", "", "", ""]
+        return [ch.name, f"{ch.n} archivos", "", "", str(ch.slots), str(ch.queue)]
+    return [ch.name, f"{ch.n} archivos", "", "", "", ""]
 
 
 def search_key(node: TreeNode) -> tuple[bool, str]:

@@ -24,7 +24,8 @@ _MARK = "_tgshare_traced"
 # Módulos con llamadas por celda/fila o por fotograma: trazarlos inundaría el log.
 _SKIP_MODULES = {"tgshare.client.gui.models", "tgshare.client.gui.widgets", "tgshare.client.gui.style",
                  "tgshare.client.gui.icon_data", "tgshare.client.trace", "tgshare.client.logs"}
-_SKIP_NAMES = {"filter", "redact"}
+_SKIP_NAMES = {"filter", "redact", "add", "_insert", "_drain", "_count", "query", "sorted_children", "_on_result",
+               "_on_results", "_on_wish_results", "emit"}
 
 
 def _short(v: Any) -> str:

@@ -10,6 +10,7 @@ from aioslsk.transfer.state import TransferState
 from ..shares.local_indexer import KIND_BY_EXT
 
 NET = "slsk"
+ATTR_BITRATE = 0
 ATTR_DURATION = 1
 
 
@@ -25,13 +26,20 @@ def duration_of(f: FileData) -> int | None:
     return None
 
 
+def bitrate_of(f: FileData) -> int | None:
+    for a in f.attributes or []:
+        if a.key == ATTR_BITRATE:
+            return int(a.value)
+    return None
+
+
 def file_to_item(remote_path: str, f: FileData) -> dict[str, Any]:
     """`remote_path` es la ruta completa tal cual la espera el otro cliente (es el `id` para descargar)."""
     shown = remote_path.replace("\\", "/")
     if shown.startswith("@@"):
         shown = shown[2:]
     return {"net": NET, "id": remote_path, "path": shown.lstrip("/"), "size": f.filesize,
-            "kind": kind_for(f.filename), "dur": duration_of(f), "key": ""}
+            "kind": kind_for(f.filename), "dur": duration_of(f), "kbps": bitrate_of(f), "key": ""}
 
 
 def result_items(files: list[FileData]) -> list[dict[str, Any]]:

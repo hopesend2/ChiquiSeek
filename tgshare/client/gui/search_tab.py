@@ -39,6 +39,7 @@ class SearchView(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.tab, self.model = tab, model
         self.root = SearchNode("", level=-1)
+        self._pending = []
         filters = Gtk.Box(spacing=6, margin_start=4, margin_end=4, margin_top=4)
         self.size_dd = Gtk.DropDown.new_from_strings([n for n, _ in SIZE_FILTERS])
         self.kind_dd = Gtk.DropDown.new_from_strings(list(KIND_FILTERS.values()))
@@ -57,12 +58,15 @@ class SearchView(Gtk.Box):
 
         # persistent + autoexpand: todo nace desplegado y los resultados nuevos se insertan sin tocar lo que ya hay
         self.table = Table(tree=True, children_fn=search_rows, persistent=True, autoexpand=True)
-        for i, (h, w, x) in enumerate([("Usuario / carpeta / archivo", 520, 0.0), ("Tamaño", 100, 1.0), ("Duración", 80, 1.0),
+        for i, (h, w, x) in enumerate([("Usuario / carpeta / archivo", 520, 0.0), ("Tamaño", 100, 1.0), ("Duración", 80, 1.0), ("Bitrate", 80, 1.0),
                         ("Huecos", 70, 1.0), ("Cola", 60, 1.0)]):
             self.table.text_col(h, i, width=w, expand=(i == 0), xalign=x)
         self.table.on_activate(lambda r: tab.download([r]), toggle_dirs=True)
         self.table.set_menu(self._menu)
         self.append(self.table.widget)
+
+    _pending: list
+    _drain_id = 0
 
     def _tick(self) -> bool:
         """Avanza la barra de progreso; al terminar la ventana de búsqueda la deja en «Búsqueda terminada»."""
@@ -88,6 +92,22 @@ class SearchView(Gtk.Box):
         self.rebuild()
 
     def add(self, r: SearchResults) -> None:
+        """Encola los resultados; se insertan en ciclos cortos para que la ventana siga respondiendo."""
+        self._pending.append(r)
+        if not self._drain_id:
+            self._drain_id = GLib.timeout_add(30, self._drain)
+
+    def _drain(self) -> bool:
+        deadline = time.monotonic() + 0.03
+        while self._pending and time.monotonic() < deadline:
+            self._insert(self._pending.pop(0))
+        if self._pending:
+            return GLib.SOURCE_CONTINUE
+        self._drain_id = 0
+        self._count()
+        return GLib.SOURCE_REMOVE
+
+    def _insert(self, r: SearchResults) -> None:
         """Llegan resultados mientras buscas: se insertan en el árbol sin reconstruirlo, de modo que puedes plegar,
         desplegar, seleccionar o descargar en cualquier momento."""
         touched: dict[int, SearchNode] = {}
@@ -103,7 +123,6 @@ class SearchView(Gtk.Box):
                 touched[id(a)] = a
         for a in touched.values():
             self.table.update_tree_node(a, search_cells(a))
-        self._count()
 
     def rebuild(self) -> None:
         """Reconstruye desde cero (al cambiar los filtros); los nodos nacen desplegados."""

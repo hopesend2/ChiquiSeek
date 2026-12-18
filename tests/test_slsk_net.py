@@ -42,7 +42,7 @@ def test_result_items():
     items = mapping.result_items([fd("@@abc\\Música\\Rock\\tema.MP3", 4_000_000, 215), fd("@@abc\\x\\n.txt")])
     assert items[0] == {
         "net": "slsk", "id": "@@abc\\Música\\Rock\\tema.MP3", "path": "abc/Música/Rock/tema.MP3",
-        "size": 4_000_000, "kind": "audio", "dur": 215, "key": ""}
+        "size": 4_000_000, "kind": "audio", "dur": 215, "kbps": None, "key": ""}
     assert items[1]["kind"] == "document" and items[1]["dur"] is None
 
 
