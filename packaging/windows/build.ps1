@@ -2,7 +2,7 @@
  Construye el cliente de Windows: carpeta portable, .zip y (si hay Inno Setup) instalador .exe.
  Requisitos (una vez): MSYS2 en C:\msys64 (winget install MSYS2.MSYS2). El script instala lo que falte.
  Uso:  powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
- Salida: dist\tgshare\ (portable), dist\tgshare-<versión>-win64.zip, dist\tgshare-setup-<versión>.exe
+ Salida: dist\ChiquiSeek\ (portable), dist\ChiquiSeek-<versión>-win64.zip, dist\ChiquiSeek-setup-<versión>.exe
 #>
 param([string]$ApiFrom = "")
 $ErrorActionPreference = "Stop"
@@ -41,12 +41,12 @@ Pop-Location
 
 $version = (& $py -c "from importlib.metadata import version; print(version('tgshare'))").Trim()
 Write-Host "== Zip portable ($version)"
-$zip = "$dist\tgshare-$version-win64.zip"
+$zip = "$dist\ChiquiSeek-$version-win64.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 for ($i = 1; $i -le 5; $i++) {   # el antivirus puede tener bloqueados archivos recién creados
     try {
-        [IO.Compression.ZipFile]::CreateFromDirectory("$dist\tgshare", $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+        [IO.Compression.ZipFile]::CreateFromDirectory("$dist\ChiquiSeek", $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
         break
     } catch {
         if ($i -eq 5) { throw }
@@ -59,7 +59,7 @@ $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFile
           "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($iscc) {
     Write-Host "== Instalador (Inno Setup)"
-    & $iscc "/DAppVersion=$version" "/DSourceDir=$dist\tgshare" "/DOutputDir=$dist" "$root\packaging\windows\tgshare.iss"
+    & $iscc "/DAppVersion=$version" "/DSourceDir=$dist\ChiquiSeek" "/DOutputDir=$dist" "$root\packaging\windows\tgshare.iss"
 } else {
     Write-Host "Inno Setup no está instalado: se omite el instalador (winget install JRSoftware.InnoSetup)."
 }

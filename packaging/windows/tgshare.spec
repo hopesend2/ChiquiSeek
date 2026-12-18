@@ -45,8 +45,8 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
-    name="tgshare",
+    name="ChiquiSeek",
     console=False,
     icon=str(root / "packaging" / "icon.ico"),
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="tgshare")
+coll = COLLECT(exe, a.binaries, a.datas, name="ChiquiSeek")
