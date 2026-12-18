@@ -33,7 +33,9 @@ button.suggested-action { background: %(accent)s; color: %(on_accent)s; border-c
 button.suggested-action:hover { background: %(accent)s; opacity: 0.9; }
 entry, searchentry, .card, text { border-radius: 6px; }
 entry, searchentry { background: %(bg0)s; color: %(ink)s; border: 1px solid %(line)s; box-shadow: none; }
-:focus-visible { outline: 2px solid %(accent)s; outline-offset: 1px; }
+button:focus-visible, switch:focus-visible, tab:focus-visible { outline: 2px solid %(accent)s; outline-offset: 1px; }
+entry:focus-within, searchentry:focus-within { border-color: %(accent)s; }
+entry, entry text, searchentry, searchentry text, row.entry, row.entry *, row.entry:focus-within { outline: none; }
 
 viewswitcher button { background: transparent; border-color: transparent; color: %(ink)s; opacity: 1; }
 viewswitcher button:checked { background: %(accent)s; color: %(on_accent)s; font-weight: 700; }
