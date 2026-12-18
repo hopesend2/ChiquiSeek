@@ -25,7 +25,9 @@ $py = "$venv\bin\python.exe"
 Write-Host "== Dependencias de Python"
 & $py -m pip install --quiet telethon async-upnp-client pyaes rsa pystray pyinstaller segno
 & $py -m pip install --quiet --no-deps "aioslsk>=1.7.3,<1.8"
-& $py -m pip install --quiet --no-deps $root
+# setuptools conserva en build\lib los módulos ya borrados del código y se colarían en el paquete
+Remove-Item -Recurse -Force "$root\build\lib", "$root\build\bdist.*", "$root\tgshare.egg-info" -ErrorAction SilentlyContinue
+& $py -m pip install --quiet --no-deps --force-reinstall $root
 
 Write-Host "== Credenciales de Telegram del build (opcional: -ApiFrom o TGSHARE_API_ID/TGSHARE_API_HASH)"
 if ($ApiFrom) { & $py "$root\packaging\make_api_blob.py" $ApiFrom } else { & $py "$root\packaging\make_api_blob.py" }
