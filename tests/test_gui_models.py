@@ -209,3 +209,33 @@ def test_limpiar_terminadas_incluye_las_fallidas():
     assert sorted(r.state for r in m.finished()) == ["cancelled", "done", "failed"]
     m.clear_finished()
     assert sorted(r.state for r in m.rows.values()) == ["paused", "transferring"]
+
+
+def test_arbol_de_busqueda_usuario_carpeta_archivo():
+    from tgshare.client.events import SearchResults
+    from tgshare.client.gui.models import SearchModel, collect_files, search_rows
+
+    def it(path, size=1000):
+        return {"net": "slsk", "id": "@@" + path, "path": path, "size": size, "kind": "audio", "dur": 60}
+
+    m = SearchModel("slsk:1", "tema")
+    m.add(SearchResults("slsk:1", "Bob", [it("Música/Rock/a.mp3"), it("Música/Rock/b.mp3"),
+                                          it("Música/Jazz/c.mp3", 5000)], 2, 1))
+    m.add(SearchResults("slsk:1", "ana", [it("Otra/d.mp3")], 0, 7))
+    m.add(SearchResults("slsk:1", "bob", [it("Música/Rock/e.mp3")], 2, 1))  # mismo usuario: se agrupa
+
+    root = m.tree()
+    users = search_rows(root)
+    assert [c[0] for _n, c in users] == ["ana", "Bob"]  # usuarios por nombre
+    assert users[1][1] == ["Bob", "4 archivos", "", "2", "1"]
+    bob = users[1][0]
+    folders = search_rows(bob)
+    assert [c[0] for _n, c in folders] == ["Música/Jazz", "Música/Rock"]
+    assert folders[1][1][1] == "3 archivos"
+    files = search_rows(folders[1][0])
+    assert [c[0] for _n, c in files] == ["a.mp3", "b.mp3", "e.mp3"] and files[0][1][3:] == ["2", "1"]
+    # descargar una carpeta o un usuario entero recoge sus archivos, cada uno con su usuario
+    assert {i["_user"].casefold() for i in collect_files(folders[1][0])} == {"bob"}
+    assert len(collect_files(bob)) == 4 and len(collect_files(root)) == 5
+    m.min_size = 2000  # los filtros reducen el árbol
+    assert [c[0] for _n, c in search_rows(m.tree())] == ["Bob"]

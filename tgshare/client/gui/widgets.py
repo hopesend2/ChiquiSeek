@@ -46,8 +46,9 @@ class Table:
     Las filas son objetos con un método `cells() -> list[str]` (tabla) o `TreeRow` (árbol).
     """
 
-    def __init__(self, tree: bool = False, multi: bool = True):
+    def __init__(self, tree: bool = False, multi: bool = True, children_fn: Callable | None = None):
         self.tree = tree
+        self._children_fn = children_fn
         self.store = Gio.ListStore.new(Row)
         if tree:
             self.model = Gtk.TreeListModel.new(self.store, False, False, self._children)
@@ -133,7 +134,7 @@ class Table:
         if not isinstance(item, TreeRow) or not item.node.is_dir:
             return None
         store = Gio.ListStore.new(Row)
-        for c in tree_rows(item.node):
+        for c in (self._children_fn or tree_rows)(item.node):
             store.append(TreeRow(c))
         return store
 
@@ -147,9 +148,33 @@ class Table:
             out.append(item.get_item() if isinstance(item, Gtk.TreeListRow) else item)
         return [_data(o) for o in out]
 
-    def on_activate(self, cb: Callable[[Any], None]) -> None:
+    def tree_state(self) -> set[tuple[str, ...]]:
+        """Rutas (nombres desde la raíz) de las filas desplegadas; sirve para reconstruir sin plegarlo todo."""
+        keys: set[tuple[str, ...]] = set()
+        for i in range(self.model.get_n_items()):
+            row = self.model.get_row(i)
+            if row is not None and row.is_expandable() and row.get_expanded():
+                keys.add(_row_key(row))
+        return keys
+
+    def restore_tree_state(self, keys: set[tuple[str, ...]]) -> None:
+        """Vuelve a desplegar las filas de `keys` (los hijos se insertan tras su padre, así que basta una pasada)."""
+        if not keys:
+            return
+        i = 0
+        while i < self.model.get_n_items():
+            row = self.model.get_row(i)
+            if row is not None and row.is_expandable() and _row_key(row) in keys:
+                row.set_expanded(True)
+            i += 1
+
+    def on_activate(self, cb: Callable[[Any], None], toggle_dirs: bool = False) -> None:
+        """`toggle_dirs`: la activación (doble clic / Intro) de una carpeta la despliega o pliega en vez de llamar a `cb`."""
         def activated(_view, pos: int) -> None:
             item = self.selection.get_item(pos)
+            if toggle_dirs and isinstance(item, Gtk.TreeListRow) and item.is_expandable():
+                item.set_expanded(not item.get_expanded())
+                return
             if isinstance(item, Gtk.TreeListRow):
                 item = item.get_item()
             cb(_data(item))
@@ -183,6 +208,15 @@ class Table:
         rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
         self._popover.set_pointing_to(rect)
         self._popover.popup()
+
+
+def _row_key(row: Gtk.TreeListRow) -> tuple[str, ...]:
+    parts: list[str] = []
+    r = row
+    while r is not None:
+        parts.append(r.get_item().node.name)
+        r = r.get_parent()
+    return tuple(reversed(parts))
 
 
 def _data(item: Any) -> Any:

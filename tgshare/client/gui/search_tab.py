@@ -7,12 +7,12 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk  # noqa: E402
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from ..events import SearchResults  # noqa: E402
 from .context import GuiContext  # noqa: E402
-from .models import KIND_FILTERS, SearchModel, SearchRow  # noqa: E402
-from .widgets import Row, Table, confirm  # noqa: E402
+from .models import KIND_FILTERS, SearchModel, collect_files, search_rows  # noqa: E402
+from .widgets import Table, confirm  # noqa: E402
 
 MB = 1024 * 1024
 SIZE_FILTERS = [("Cualquier tamaño", 0), ("≥ 1 MB", MB), ("≥ 10 MB", 10 * MB), ("≥ 100 MB", 100 * MB),
@@ -20,11 +20,12 @@ SIZE_FILTERS = [("Cualquier tamaño", 0), ("≥ 1 MB", MB), ("≥ 10 MB", 10 * M
 
 
 class SearchView(Gtk.Box):
-    """Resultados de una búsqueda."""
+    """Resultados de una búsqueda como árbol Usuario → Carpeta → Archivos (como SoulseekQt)."""
 
     def __init__(self, tab: SearchTab, model: SearchModel):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.tab, self.model = tab, model
+        self._rebuild_id = 0
         filters = Gtk.Box(spacing=6, margin_start=4, margin_end=4, margin_top=4)
         self.size_dd = Gtk.DropDown.new_from_strings([n for n, _ in SIZE_FILTERS])
         self.kind_dd = Gtk.DropDown.new_from_strings(list(KIND_FILTERS.values()))
@@ -36,38 +37,50 @@ class SearchView(Gtk.Box):
         filters.append(self.count)
         self.append(filters)
 
-        self.table = Table()
-        for i, (h, w, x) in enumerate([("Usuario", 110, 0.0), ("Carpeta", 220, 0.0), ("Archivo", 320, 0.0),
-                                       ("Tamaño", 90, 1.0), ("Duración", 80, 1.0), ("Huecos", 70, 1.0),
-                                       ("Cola", 60, 1.0), ("Red", 90, 0.0)]):
-            self.table.text_col(h, i, width=w, expand=(h == "Archivo"), xalign=x)
-        self.table.on_activate(lambda r: tab.download([r], self.model))
+        self.table = Table(tree=True, children_fn=search_rows)
+        for i, (h, w, x) in enumerate([("Usuario / carpeta / archivo", 520, 0.0), ("Tamaño", 100, 1.0), ("Duración", 80, 1.0),
+                        ("Huecos", 70, 1.0), ("Cola", 60, 1.0)]):
+            self.table.text_col(h, i, width=w, expand=(i == 0), xalign=x)
+        self.table.on_activate(lambda r: tab.download([r]), toggle_dirs=True)
         self.table.set_menu(self._menu)
         self.append(self.table.widget)
 
     def _filters_changed(self) -> None:
         self.model.min_size = SIZE_FILTERS[self.size_dd.get_selected()][1]
         self.model.kind = list(KIND_FILTERS)[self.kind_dd.get_selected()]
-        self.table.set_rows(self.model.visible())
-        self._count()
+        self.rebuild()
 
     def add(self, r: SearchResults) -> None:
-        new = self.model.add(r)
-        m = self.model
-        self.table.store.splice(self.table.store.get_n_items(), 0, [
-            Row(x) for x in new
-            if x.size >= m.min_size and (not m.kind or x.kind == m.kind)])
+        self.model.add(r)
+        self._schedule_rebuild()
+
+    def _schedule_rebuild(self) -> None:
+        """Llegan muchas respuestas seguidas: se agrupan para no reconstruir el árbol en cada una."""
+        if not self._rebuild_id:
+            self._rebuild_id = GLib.timeout_add(250, self._rebuild_timer)
+
+    def _rebuild_timer(self) -> bool:
+        self._rebuild_id = 0
+        self.rebuild()
+        return GLib.SOURCE_REMOVE
+
+    def rebuild(self) -> None:
+        state = self.table.tree_state()
+        self.table.set_tree(search_rows(self.model.tree()))
+        self.table.restore_tree_state(state)
         self._count()
 
     def _count(self) -> None:
-        self.count.set_text(f"{len(self.model.visible())} de {len(self.model.rows)} resultados")
+        vis = self.model.visible()
+        users = len({r.user.casefold() for r in vis})
+        self.count.set_text(f"{len(vis)} de {len(self.model.rows)} archivos · {users} usuarios")
 
     def _menu(self) -> list[tuple[str, Callable[[], None]]]:
-        rows: list[SearchRow] = self.table.selected()
+        rows = self.table.selected()
         if not rows:
             return []
-        user = rows[0].user
-        return [("Descargar", lambda: self.tab.download(rows, self.model)),
+        user = rows[0].node.user
+        return [("Descargar", lambda: self.tab.download(rows)),
                 (f"Explorar a {user}", lambda: self.tab.browse_user(user)),
                 (f"Mensaje privado a {user}", lambda: self.tab.open_pm(user)),
                 (f"Ignorar a {user}", lambda: self.tab.ignore(user))]
@@ -114,7 +127,7 @@ class SearchTab(Gtk.Box):
             page.set_title(view.model.title)
             self.tabs.set_selected_page(page)
             self.hint.set_visible(False)
-            view._count()
+            view.rebuild()
 
         self.ctx.run(self.ctx.app.search(q), started)
 
@@ -123,10 +136,15 @@ class SearchTab(Gtk.Box):
         if view is not None:
             view.add(r)
 
-    def download(self, rows: list[SearchRow], model: SearchModel) -> None:
-        for row in rows:
-            self.ctx.run(self.ctx.app.download(row.user, row.item),
-                         lambda _id, n=row.name: self.ctx.toast(f"En cola: {n}"))
+    def download(self, rows: list) -> None:
+        """Descarga los archivos de las filas elegidas: un archivo, una carpeta o todo lo de un usuario."""
+        by_user: dict[str, dict[str, dict]] = {}
+        for r in rows:
+            for it in collect_files(r.node):
+                by_user.setdefault(it["_user"], {})[it["id"]] = it
+        for user, items in by_user.items():
+            self.ctx.run(self.ctx.app.download_many(user, list(items.values())),
+                         lambda ids, u=user: self.ctx.toast(f"{len(ids)} archivo(s) de {u} en cola."))
 
     def ignore(self, user: str) -> None:
         confirm(self.window, f"¿Ignorar a {user}?", "No verás sus resultados ni podrás descargar de él. "

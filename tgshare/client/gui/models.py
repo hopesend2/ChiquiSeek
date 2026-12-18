@@ -166,6 +166,46 @@ class SearchModel:
     def title(self) -> str:
         return self.query if len(self.query) <= 20 else self.query[:19] + "…"
 
+    def tree(self) -> SearchNode:
+        return search_tree(self.visible())
+
+
+@dataclass
+class SearchNode(TreeNode):
+    """Nodo del árbol de resultados: nivel 0 = usuario, 1 = carpeta, 2 = archivo."""
+
+    level: int = 0
+    user: str = ""
+    slots: int = 0
+    queue: int = 0
+
+
+def search_tree(rows: list[SearchRow]) -> SearchNode:
+    """Resultados como árbol Usuario → Carpeta → Archivo (como SoulseekQt). Cada archivo lleva en su `item` el
+    usuario que lo tiene (`_user`), de modo que se puede descargar sin más contexto."""
+    root = SearchNode("", level=-1)
+    for r in rows:
+        u = root.children.setdefault(r.user.casefold(), SearchNode(r.user, level=0, user=r.user,
+                                                                    slots=r.slots, queue=r.queue))
+        f = u.children.setdefault(r.folder, SearchNode(r.folder or "(sin carpeta)", level=1, user=r.user))
+        f.children[r.item["id"]] = SearchNode(
+            r.name, item={**r.item, "_user": r.user}, level=2, user=r.user, slots=r.slots, queue=r.queue)
+    return root
+
+
+def search_rows(node: TreeNode) -> list[tuple[TreeNode, list[str]]]:
+    """Hijos directos de `node` con las celdas: nombre, tamaño, duración, huecos y cola."""
+    out = []
+    for ch in node.sorted_children():
+        if ch.level == 2:
+            out.append((ch, [ch.name, format_size(ch.item["size"]), format_duration(ch.item.get("dur")),
+                             str(ch.slots), str(ch.queue)]))
+        elif ch.level == 0:
+            out.append((ch, [ch.name, f"{count_files(ch)} archivos", "", str(ch.slots), str(ch.queue)]))
+        else:
+            out.append((ch, [ch.name, f"{count_files(ch)} archivos", "", "", ""]))
+    return out
+
 
 # ───────────────────────── árbol remoto / propio ─────────────────────────
 
