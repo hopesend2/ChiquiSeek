@@ -37,27 +37,13 @@ class SharesChanged:
 
 
 @dataclass
-class HubStatus:
-    connected: bool
-    user: str | None = None
-    ip: str | None = None
-    reason: str | None = None  # motivo si no está conectado (login_err, «reconectando», …)
-
-
-@dataclass
-class HubError:
-    reason: str  # rate_limit, user_offline, bad_token, protocol, relay_disabled…
-    ref_t: str = ""
-
-
-@dataclass
 class SearchResults:
     tok: str
     user: str
     items: list[dict]
     slots: int
     queue: int
-    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
+    net: str = "slsk"
 
 
 @dataclass
@@ -66,7 +52,7 @@ class BrowseResult:
     user: str
     items: list[dict]
     total: int = 0  # archivos que tiene el usuario; si es mayor que len(items), la lista llegó recortada
-    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
+    net: str = "slsk"
 
 
 @dataclass
@@ -74,17 +60,16 @@ class TransferUpdate:
     """Estado de una descarga o subida (la UI lo usa para su tabla de transferencias)."""
 
     direction: str  # "down" | "up"
-    id: int  # downloads.id (down) o contador interno (up)
+    id: int  # contador interno de la transferencia
     peer: str
     name: str
     size: int
     done: int
-    state: str  # ver downloads.state; para subidas: queued|transferring|done|failed
+    state: str  # queued|transferring|paused|done|failed|cancelled…
     speed: float = 0.0  # bytes/s
     error: str | None = None
-    mode: str | None = None  # direct | reverse | relay
     pos: int | None = None  # posición en la cola remota
-    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
+    net: str = "slsk"
 
 
 @dataclass
@@ -94,25 +79,10 @@ class TelegramStatus:
 
 
 @dataclass
-class KeyChanged:
-    """La clave de identidad de `user` no coincide con la que fijamos al conocerle: conexión bloqueada."""
-
-    user: str
-    old_fp: str
-    new_fp: str
-
-
-@dataclass
-class PortStatus:
-    status: str  # upnp | failed | disabled | no_listener
-    port: int = 0
-
-
-@dataclass
 class PmReceived:
     user: str
     text: str
-    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
+    net: str = "slsk"
 
 
 @dataclass
@@ -120,14 +90,14 @@ class RoomMessage:
     room: str
     user: str
     text: str
-    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
+    net: str = "slsk"
 
 
 @dataclass
 class RoomUsersEvent:
     room: str
     users: list[str]
-    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
+    net: str = "slsk"
 
 
 @dataclass
@@ -135,13 +105,13 @@ class RoomPresenceEvent:
     room: str
     user: str
     joined: bool
-    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
+    net: str = "slsk"
 
 
 @dataclass
 class RoomListEvent:
     rooms: list[dict]
-    net: str = "tgshare"  # tgshare | slsk (el mismo nombre en dos redes son dos personas)
+    net: str = "slsk"
 
 
 @dataclass

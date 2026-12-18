@@ -9,7 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
-from ..events import KeyChanged, PortStatus, SharesChanged, SlskStatus, TelegramStatus  # noqa: E402
+from ..events import SharesChanged, SlskStatus, TelegramStatus  # noqa: E402
 from .browse_tab import BrowseTab  # noqa: E402
 from .chat_tab import ChatTab  # noqa: E402
 from .context import GuiContext  # noqa: E402
@@ -23,8 +23,6 @@ from .wizard import Wizard  # noqa: E402
 
 TG_TEXT = {"no_api": "Telegram: sin configurar", "need_login": "Telegram: falta iniciar sesión",
            "connected": "Telegram: conectado", "offline": "Telegram: sin conexión"}
-PORT_TEXT = {"upnp": "Puerto: abierto (UPnP)", "failed": "Puerto: cerrado (sin UPnP)",
-             "disabled": "Puerto: UPnP desactivado", "no_listener": "Puerto: sin escucha"}
 
 
 def ctx_toast(ctx: GuiContext) -> Callable[[str], None]:
@@ -72,10 +70,10 @@ class MainWindow(Adw.ApplicationWindow):
             act.connect("activate", fn)
             self.add_action(act)
 
-        self.port_l, self.files_l = Gtk.Label(label="Puerto: …"), Gtk.Label(label="0 archivos compartidos")
+        self.files_l = Gtk.Label(label="0 archivos compartidos")
         status = Gtk.Box(spacing=18, margin_start=12, margin_end=12, margin_top=4, margin_bottom=4)
         status.add_css_class("status-bar")
-        for lbl in (self.port_l, self.files_l):
+        for lbl in (self.files_l,):
             lbl.add_css_class("dim-label")
             status.append(lbl)
 
@@ -88,27 +86,13 @@ class MainWindow(Adw.ApplicationWindow):
 
         ctx.on(SlskStatus, self._on_slsk)
         ctx.on(TelegramStatus, lambda e: self._set_tg(e.state))
-        ctx.on(PortStatus, lambda e: self.port_l.set_text(
-            PORT_TEXT.get(e.status, e.status) + (f" {e.port}" if e.port else "")))
-        ctx.on(KeyChanged, lambda e: ctx.toast(
-            f"⚠ La clave de {e.user} ha cambiado ({e.old_fp} → {e.new_fp}). Conexión bloqueada: "
-            "podría ser una suplantación. Ajustes → Usuarios para revisarla."))
         ctx.on(SharesChanged, lambda _e: self._count_files())
         self._set_tg(ctx.app.tg_state)
         self._on_slsk(None)
-        self._sync_initial()
         self._count_files()
         self.connect("close-request", self._on_close)
 
     # ───── estado ─────
-    def _sync_initial(self) -> None:
-        """Los eventos pudieron emitirse antes de crear la ventana: lee el estado actual del núcleo."""
-        app = self.ctx.app
-        port = app.listener.port if app.listener else 0
-        status = app.upnp.status if app.upnp else None
-        if status:
-            self.port_l.set_text(PORT_TEXT.get(status, status) + (f" {port}" if port else ""))
-
     def _set_tg(self, state: str) -> None:
         level = {"connected": "ok", "offline": "err"}.get(state, "warn")
         self.tg_l.set_state(TG_TEXT.get(state, state), level)
@@ -144,7 +128,6 @@ class MainWindow(Adw.ApplicationWindow):
         Wizard(self, self.ctx, step, self._after_wizard).present()
 
     def _after_wizard(self) -> None:
-        self.transfers.load_existing()
         self.shared.refresh()
         self.wishes.refresh()
         self.ctx.toast("Conectado.")

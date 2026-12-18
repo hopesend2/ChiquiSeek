@@ -18,7 +18,7 @@ async def db(tmp_path):
 async def test_schema_and_version(db):
     assert await db.schema_version() == SCHEMA_VERSION
     names = {r["name"] for r in await (await db.conn.execute("SELECT name FROM sqlite_master")).fetchall()}
-    assert {"meta", "chats", "chat_sync", "files", "files_fts", "downloads", "ignored_users"} <= names
+    assert {"meta", "chats", "chat_sync", "files", "files_fts", "ignored_users"} <= names
 
 
 async def test_reopen_keeps_data(tmp_path):

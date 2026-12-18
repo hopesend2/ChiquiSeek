@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
 from typing import Any
@@ -50,6 +51,8 @@ class StreamReaderFile:
         self._pos = 0
         self._done = False
         self._over_limit = over_limit  # True si el chunk recién llegado de Telegram supera el límite diario
+        # métricas de depuración: tiempo esperando al origen (Telegram/caché) y mayor parón
+        self.chunks, self.wait_total, self.wait_max, self.last_chunk_at = 0, 0.0, 0.0, time.monotonic()
 
     async def read(self, n: int = -1) -> bytes:
         if n is None or n < 0:
@@ -58,11 +61,18 @@ class StreamReaderFile:
                 parts.append(chunk)
             return b"".join(parts)
         while self._pos >= len(self._buf) and not self._done:
+            t0 = time.monotonic()
             try:
                 self._buf, self._pos = await anext(self._gen), 0
             except StopAsyncIteration:
                 self._done = True
                 break
+            finally:
+                w = time.monotonic() - t0
+                self.wait_total += w
+                self.wait_max = max(self.wait_max, w)
+            self.chunks += 1
+            self.last_chunk_at = time.monotonic()
             if self._over_limit is not None and self._over_limit():
                 raise DailyLimitExceeded
         out = self._buf[self._pos:self._pos + n]
@@ -72,6 +82,20 @@ class StreamReaderFile:
     async def aclose(self) -> None:
         self._done = True
         await self._gen.aclose()  # type: ignore[attr-defined]
+
+
+def _summary(transfer: Transfer, handle: StreamReaderFile | None, t_start: float, cached: bool | None,
+             size: int | None) -> str:
+    """Una línea con lo necesario para depurar una subida que acaba mal."""
+    dt = max(time.monotonic() - t_start, 1e-6)
+    sent = transfer.bytes_transfered or 0
+    pct = f"{sent * 100 / size:.1f}%" if size else "?"
+    s = (f"usuario={transfer.username} enviado={sent}/{size} ({pct}) duración={dt:.1f}s "
+         f"media={sent / dt / 1024:.0f} KiB/s origen={'caché' if cached else 'Telegram' if cached is not None else '?'}")
+    if handle is not None:
+        s += (f" trozos={handle.chunks} espera_origen={handle.wait_total:.1f}s parón_máx={handle.wait_max:.1f}s "
+              f"último_trozo_hace={time.monotonic() - handle.last_chunk_at:.1f}s")
+    return s
 
 
 class TgTransferManager(TransferManager):
@@ -97,6 +121,9 @@ class TgTransferManager(TransferManager):
         # StreamReaderFile en lugar de aiofiles.open + seek, y se tratan los errores de Telegram. ──
         connection.set_connection_state(PeerConnectionState.TRANSFERRING)
         await transfer.state.start_transferring()
+        t_start, handle, cached, size = time.monotonic(), None, None, None
+        log.info("subida: inicio %s remoto=%r desde_offset=%s", transfer.username, transfer.remote_path,
+                 transfer.bytes_transfered)
 
         try:
             if not transfer.local_path:
@@ -106,7 +133,8 @@ class TgTransferManager(TransferManager):
             row = await self.db.get_file(file_id_from_tg_path(transfer.local_path))
             if row is None or row["deleted"]:
                 raise AioSlskException(f"file no longer shared : {transfer}")
-            if not self.streamer.cache.contains(row["key"]):  # saldrá de Telegram: ¿límite diario?
+            size, cached = row["size"], self.streamer.cache.contains(row["key"])
+            if not cached:  # saldrá de Telegram: ¿límite diario?
                 used = await self.uploads.used_today()
                 if used + (row["size"] - transfer.bytes_transfered) > self.uploads.daily_limit:
                     raise DailyLimitExceeded
@@ -121,12 +149,14 @@ class TgTransferManager(TransferManager):
         except (DailyLimitExceeded, TelegramUnavailable, FloodWait, OSError) as e:
             if isinstance(e, DailyLimitExceeded):
                 self.bus.emit(DailyLimitReached(self.uploads.used_now(), self.uploads.daily_limit))
-            log.warning("error leyendo de Telegram (%s) : %s", type(e).__name__, transfer)
+            log.warning("error leyendo de Telegram (%s) : %s | %s", type(e).__name__, transfer,
+                        _summary(transfer, handle, t_start, cached, size))
             await transfer.state.fail(reason=FailReason.FILE_READ_ERROR)
             await connection.disconnect(CloseReason.REQUESTED)
 
-        except ConnectionWriteError:
-            log.warning("error writing to socket for transfer : %s", transfer)
+        except ConnectionWriteError as e:
+            log.warning("error writing to socket for transfer : %s | %s | causa=%r", transfer,
+                        _summary(transfer, handle, t_start, cached, size), e.__cause__ or e)
             await transfer.state.fail()
 
             try:
@@ -140,11 +170,13 @@ class TgTransferManager(TransferManager):
 
         except asyncio.CancelledError:
             # Aborted or program shut down
+            log.warning("subida: cancelada | %s", _summary(transfer, handle, t_start, cached, size))
             await connection.disconnect(CloseReason.REQUESTED)
             raise
 
         except (FileGone, AioSlskException):
-            log.warning("archivo de Telegram ya no disponible : %s", transfer)
+            log.warning("archivo de Telegram ya no disponible : %s | %s", transfer,
+                        _summary(transfer, handle, t_start, cached, size))
             await transfer.state.fail(FailReason.FILE_NOT_SHARED)
 
             await connection.disconnect(CloseReason.REQUESTED)
@@ -162,7 +194,10 @@ class TgTransferManager(TransferManager):
             await connection.receive_until_eof(raise_exception=False)
             if transfer.is_transfered():
                 await transfer.state.complete()
+                log.info("subida: completada | %s", _summary(transfer, handle, t_start, cached, size))
             else:
+                log.warning("subida: el receptor cerró antes de recibirlo todo | %s",
+                            _summary(transfer, handle, t_start, cached, size))
                 await transfer.state.fail()
         finally:
             await self.uploads.flush_usage()

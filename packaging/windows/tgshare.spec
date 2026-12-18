@@ -9,7 +9,7 @@ root = Path(SPECPATH).parents[1]
 hidden = collect_submodules("tgshare") + collect_submodules("telethon") + collect_submodules("aioslsk") + [
     "gi.repository.Gtk", "gi.repository.Adw", "gi.repository.Gio", "gi.repository.GLib",
     "gi.repository.GObject", "gi.repository.Gdk", "gi.repository.Pango",
-    "pystray._win32", "PIL.Image", "PIL.ImageDraw", "aiosqlite", "websockets.asyncio.client",
+    "pystray._win32", "PIL.Image", "PIL.ImageDraw", "aiosqlite",
     "async_upnp_client", "pyaes", "rsa", "segno", "pydantic", "pydantic_settings", "mutagen", "aiofiles",
 ]
 
@@ -38,7 +38,7 @@ a = Analysis(
     binaries=extra_binaries,
     datas=extra_datas,
     hiddenimports=hidden,
-    excludes=["tkinter", "pytest", "ruff", "argon2"],  # argon2 solo lo usa el hub
+    excludes=["tkinter", "pytest", "ruff"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

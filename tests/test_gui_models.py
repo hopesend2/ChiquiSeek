@@ -25,11 +25,11 @@ def item(i, path, size=1000, kind="audio", dur=60):
 
 def test_transferencias_progreso_y_botones():
     m = TransfersModel()
-    row, new = m.apply(TransferUpdate("down", 1, "ana", "a.mp3", 200, 50, "transferring", 2048.0, mode="direct"))
+    row, new = m.apply(TransferUpdate("down", 1, "ana", "a.mp3", 200, 50, "transferring", 2048.0))
     assert new and row.percent == 25 and row.can_pause and not row.can_resume
-    assert row.cells()[5] == "Transfiriendo · directo" and row.cells()[6] == "2,0 KB/s"
+    assert row.cells()[5] == "Transfiriendo" and row.cells()[6] == "2,0 KB/s"
     row, new = m.apply(TransferUpdate("down", 1, "ana", "a.mp3", 200, 50, "paused"))
-    assert not new and row.can_resume and row.mode == "direct"  # el modo se recuerda
+    assert not new and row.can_resume
     row, _ = m.apply(TransferUpdate("down", 1, "ana", "a.mp3", 200, 200, "done"))
     assert row.percent == 100 and not row.can_cancel
     up, _ = m.apply(TransferUpdate("up", 1, "bob", "b", 0, 0, "queued_remote", pos=3))
@@ -129,29 +129,12 @@ async def _boom():
 
 def test_textos_de_error():
     from tgshare.client.gui.context import error_text
-    from tgshare.client.net.connector import PeerOffline
-    from tgshare.client.net.hub_client import LoginRejected
+    from tgshare.client.slsk.net import LoginRejected
     from tgshare.client.telegram.source import BadCode
 
-    assert "ya existe" in error_text(LoginRejected("taken"))
+    assert "incorrecta" in error_text(LoginRejected("INVALIDPASS"))
     assert "incorrecto" in error_text(BadCode())
-    assert "ana" in error_text(PeerOffline("ana"))
-    assert "hub" in error_text(TimeoutError())
-
-
-def test_alternativas_misma_key_mejores_primero():
-    def it(i, key="tg-d1", size=1000):
-        return {"id": i, "path": "A/Audio/x.mp3", "size": size, "kind": "audio", "dur": 5, "key": key}
-
-    sm = SearchModel("t", "x")
-    sm.add(SearchResults("t", "ana", [it(1)], 0, 9))
-    sm.add(SearchResults("t", "beto", [it(2)], 0, 1))      # sin huecos
-    sm.add(SearchResults("t", "carl", [it(3)], 2, 5))      # con huecos y cola 5
-    sm.add(SearchResults("t", "dani", [it(4)], 2, 0))      # con huecos y sin cola: el mejor
-    sm.add(SearchResults("t", "eva", [it(5, key="tg-d2")], 3, 0))      # otro archivo
-    sm.add(SearchResults("t", "fran", [it(6, size=999)], 3, 0))        # mismo key pero otro tamaño
-    sm.add(SearchResults("t", "ana", [it(7)], 0, 9))                   # mismo usuario: no cuenta
-    assert [u for u, _ in sm.alternatives(sm.rows[0])] == ["dani", "carl", "beto"]
+    assert "Soulseek" in error_text(TimeoutError())
 
 
 def test_hits_de_deseos():
@@ -194,9 +177,9 @@ def test_transfer_style_y_mensajes_estructurados():
     from tgshare.client.gui.models import ChatModel, TransferRow
 
     up = TransferRow("up", 1, "ana", "a.mp3", 10, 5, "transferring")
-    down = TransferRow("down", 2, "ana", "a.mp3", 10, 10, "done", mode="relay")
+    down = TransferRow("down", 2, "ana", "a.mp3", 10, 10, "done")
     assert up.style == ("go-up-symbolic", "info")
-    assert down.style == ("emblem-ok-symbolic", "ok") and down.status_text.endswith("· relé")
+    assert down.style == ("emblem-ok-symbolic", "ok") and down.status_text == "Completada"
     m = ChatModel("Bruno", clock=lambda: time.struct_time((2026, 1, 1, 9, 5, 0, 0, 1, 0)))
     c = m.on_room_message("Café", "bruno", "hola")
     c2 = m.on_room_message("Café", "Ana", "buenas")
@@ -205,25 +188,24 @@ def test_transfer_style_y_mensajes_estructurados():
     assert c.msgs[-1].kind == "system" and "Ana entra" in c.msgs[-1].text
 
 
-def test_red_en_transferencias_busquedas_y_chat():
-    import time
-
+def test_red_en_transferencias_y_busquedas():
     from tgshare.client.events import SearchResults, TransferUpdate
-    from tgshare.client.gui.models import ChatModel, SearchModel, TransfersModel
+    from tgshare.client.gui.models import SearchModel, TransfersModel
 
-    row, _ = TransfersModel().apply(TransferUpdate("down", 1_000_000_001, "bob", "a.mp3", 10, 5, "transferring",
-                                                   net="slsk"))
+    row, _ = TransfersModel().apply(TransferUpdate("down", 1_000_000_001, "bob", "a.mp3", 10, 5, "transferring"))
     assert row.net == "slsk" and row.cells()[-1] == "Soulseek"
     m = SearchModel("slsk:7", "tema")
-    [a] = m.add(SearchResults("slsk:7", "bob", [{"path": "x/a.mp3", "size": 5, "key": "k"}], 1, 0, net="slsk"))
-    [b] = m.add(SearchResults("t", "carl", [{"path": "x/a.mp3", "size": 5, "key": "k"}], 1, 0))
-    assert a.cells()[-1] == "Soulseek" and b.cells()[-1] == "ChiquiSeek"
-    assert m.alternatives(a) == []  # la misma `key` en otra red no es una fuente alternativa
+    [a] = m.add(SearchResults("slsk:7", "bob", [{"path": "x/a.mp3", "size": 5}], 1, 0))
+    assert a.cells()[-1] == "Soulseek"
 
-    c = ChatModel("yo", clock=lambda: time.struct_time((2026, 1, 1, 9, 5, 0, 0, 1, 0)), me_slsk="yo_slsk")
-    p1 = c.on_pm("ana", "hola")
-    p2 = c.on_pm("ana", "hey", net="slsk")  # «ana» en Soulseek es otra persona
-    assert p1 is not p2 and p2.key == "slsk:pm:ana" and p2.title == "@ ana · Soulseek"
-    assert c.on_own_pm("ana", "yo", net="slsk").msgs[-1].user == "yo_slsk"
-    assert c.on_room_message("Rock", "yo_slsk", "eh", net="slsk").msgs[-1].kind == "me"
-    assert c.on_room_message("Rock", "yo_slsk", "eh").msgs[-1].kind == "other"  # en tgshare ese nombre no soy yo
+
+def test_limpiar_terminadas_incluye_las_fallidas():
+    from tgshare.client.events import TransferUpdate
+    from tgshare.client.gui.models import TransfersModel
+
+    m = TransfersModel()
+    for i, st in enumerate(["transferring", "paused", "failed", "done", "cancelled"], start=1):
+        m.apply(TransferUpdate("down", i, "bob", "a.mp3", 10, 5, st))
+    assert sorted(r.state for r in m.finished()) == ["cancelled", "done", "failed"]
+    m.clear_finished()
+    assert sorted(r.state for r in m.rows.values()) == ["paused", "transferring"]

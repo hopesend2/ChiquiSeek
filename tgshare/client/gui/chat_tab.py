@@ -1,4 +1,4 @@
-"""Pestaña «Chat»: salas y mensajes privados (Fase 9). El hub solo reenvía; no guarda historial."""
+"""Pestaña «Chat»: salas y mensajes privados de Soulseek."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -10,15 +10,15 @@ gi.require_version("Adw", "1")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 from ..events import (  # noqa: E402
-    HubStatus,
     PmReceived,
     RoomListEvent,
     RoomMessage,
     RoomPresenceEvent,
     RoomUsersEvent,
+    SlskStatus,
 )
 from .context import GuiContext  # noqa: E402
-from .models import NET_TEXT, ChatModel, ChatMsg, Conversation  # noqa: E402
+from .models import ChatModel, ChatMsg, Conversation  # noqa: E402
 
 
 class ChatTab(Gtk.Box):
@@ -26,13 +26,11 @@ class ChatTab(Gtk.Box):
                  show: Callable[[], None]):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.window, self.ctx, self.notify, self.show = window, ctx, notify, show
-        self.model = ChatModel(ctx.app.cfg.username, me_slsk=ctx.app.cfg.slsk_username)
+        self.model = ChatModel(ctx.app.cfg.slsk_username)
 
         # barra lateral: conversaciones + entrar en sala + salas públicas
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8, margin_bottom=8,
                        margin_start=8, margin_end=8, width_request=230)
-        self.net_dd = Gtk.DropDown.new_from_strings([NET_TEXT["tgshare"], NET_TEXT["slsk"]])
-        side.append(self.net_dd)
         self.room_entry = Gtk.Entry(placeholder_text="Entrar en una sala…")
         self.room_entry.connect("activate", lambda _e: self._join_typed())
         side.append(self.room_entry)
@@ -53,8 +51,7 @@ class ChatTab(Gtk.Box):
                                       activate_on_single_click=True)
         self.rooms_list.connect("row-activated", self._on_room_activated)
         side.append(Gtk.ScrolledWindow(child=self.rooms_list, vexpand=True, min_content_height=120))
-        self._rooms: dict[str, list[dict]] = {"tgshare": [], "slsk": []}
-        self.net_dd.connect("notify::selected", lambda *_a: (self._show_rooms(), self._refresh_rooms()))
+        self._rooms: list[dict] = []
         self.append(side)
         self.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 
@@ -90,32 +87,28 @@ class ChatTab(Gtk.Box):
         self.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         self.append(users_box)
 
-        ctx.on(RoomMessage, lambda e: self._changed(self.model.on_room_message(e.room, e.user, e.text, e.net)))
-        ctx.on(RoomUsersEvent, lambda e: self._changed(self.model.on_users(e.room, e.users, e.net)))
+        ctx.on(RoomMessage, lambda e: self._changed(self.model.on_room_message(e.room, e.user, e.text)))
+        ctx.on(RoomUsersEvent, lambda e: self._changed(self.model.on_users(e.room, e.users)))
         ctx.on(RoomPresenceEvent,
-               lambda e: self._changed(self.model.on_presence(e.room, e.user, e.joined, e.net)))
+               lambda e: self._changed(self.model.on_presence(e.room, e.user, e.joined)))
         ctx.on(PmReceived, self._on_pm)
         ctx.on(RoomListEvent, self._on_room_list)
-        ctx.on(HubStatus, self._on_hub)
+        ctx.on(SlskStatus, self._on_status)
 
     # ───── acciones ─────
-    @property
-    def net(self) -> str:
-        return "slsk" if self.net_dd.get_selected() == 1 else "tgshare"
-
-    def open_pm(self, user: str, net: str = "tgshare") -> None:
-        c = self.model.open_pm(user, net)
+    def open_pm(self, user: str) -> None:
+        c = self.model.open_pm(user)
         self.model.select(c.key)
         self.show()
         self._rebuild()
         self.entry.grab_focus()
 
-    def join_room(self, room: str, net: str | None = None) -> None:
-        room, net = room.strip(), net or self.net
+    def join_room(self, room: str) -> None:
+        room = room.strip()
         if not room:
             return
-        self.ctx.run(self.ctx.app.join_room(room, net))
-        self.model.select(self.model.open_room(room, net).key)
+        self.ctx.run(self.ctx.app.join_room(room))
+        self.model.select(self.model.open_room(room).key)
         self._rebuild()
 
     def _join_typed(self) -> None:
@@ -129,12 +122,12 @@ class ChatTab(Gtk.Box):
             return
         self.entry.set_text("")
         if c.kind == "room":
-            self.ctx.run(self.ctx.app.say(c.name, text, c.net))  # el hub nos devuelve el mensaje a todos, incluido a ti
+            self.ctx.run(self.ctx.app.say(c.name, text))  # el servidor nos devuelve el mensaje a todos, incluido a ti
         else:
             def sent(_r) -> None:
-                self._changed(self.model.on_own_pm(c.name, text, c.net))
+                self._changed(self.model.on_own_pm(c.name, text))
 
-            self.ctx.run(self.ctx.app.send_pm(c.name, text, c.net), sent)
+            self.ctx.run(self.ctx.app.send_pm(c.name, text), sent)
 
     def _close_current(self) -> None:
         key = self.model.current
@@ -142,30 +135,32 @@ class ChatTab(Gtk.Box):
         if c is None:
             return
         if c.kind == "room":
-            self.ctx.run(self.ctx.app.leave_room(c.name, c.net))
+            self.ctx.run(self.ctx.app.leave_room(c.name))
         self.model.close(key)
         self._rebuild()
 
     # ───── eventos ─────
     def _on_pm(self, e: PmReceived) -> None:
-        c = self.model.on_pm(e.user, e.text, e.net)
+        c = self.model.on_pm(e.user, e.text)
         if c.key != self.model.current:
-            self.notify(f"Mensaje privado de {e.user} ({NET_TEXT.get(e.net, e.net)})")
+            self.notify(f"Mensaje privado de {e.user}")
         self._changed(c)
 
-    def _on_hub(self, e: HubStatus) -> None:
+    def _on_status(self, e: SlskStatus) -> None:
         self.entry.set_sensitive(e.connected and self.model.current is not None)
+        if e.connected:
+            self._refresh_rooms()
 
-    def _connected(self, net: str) -> bool:
-        return (self.ctx.app.slsk if net == "slsk" else self.ctx.app.hub) is not None
+    def _connected(self) -> bool:
+        return self.ctx.app.slsk is not None
 
     def _on_room_list(self, e: RoomListEvent) -> None:
-        self._rooms[e.net if e.net in self._rooms else "tgshare"] = list(e.rooms)
+        self._rooms = list(e.rooms)
         self._show_rooms()
 
     def _refresh_rooms(self) -> None:
-        if self._connected(self.net):
-            self.ctx.run(self.ctx.app.list_rooms(self.net))
+        if self._connected():
+            self.ctx.run(self.ctx.app.list_rooms())
 
     def _show_rooms(self) -> None:
         child = self.rooms_list.get_first_child()
@@ -173,8 +168,8 @@ class ChatTab(Gtk.Box):
             nxt = child.get_next_sibling()
             self.rooms_list.remove(child)
             child = nxt
-        net, q = self.net, self.room_filter.get_text().strip().lower()
-        rooms = sorted((r for r in self._rooms[net] if q in r["name"].lower()),
+        q = self.room_filter.get_text().strip().lower()
+        rooms = sorted((r for r in self._rooms if q in r["name"].lower()),
                        key=lambda r: (-int(r.get("users") or 0), r["name"].lower()))
         for r in rooms[:300]:  # las redes grandes tienen miles de salas; el filtro busca entre todas
             row = Gtk.ListBoxRow(tooltip_text=r["name"])
@@ -186,7 +181,7 @@ class ChatTab(Gtk.Box):
     def _on_room_activated(self, _box, row) -> None:
         name = getattr(row, "room", None)
         if name:
-            self.join_room(name, self.net)
+            self.join_room(name)
 
     # ───── vista ─────
     def _changed(self, c: Conversation) -> None:
@@ -210,7 +205,7 @@ class ChatTab(Gtk.Box):
                     self.convs.select_row(row)
         self.title.set_text(cur.title if cur else "Entra en una sala o abre un mensaje privado")
         self._render(cur)
-        self.entry.set_sensitive(cur is not None and self._connected(cur.net))
+        self.entry.set_sensitive(cur is not None and self._connected())
         child = self.users.get_first_child()
         while child is not None:
             nxt = child.get_next_sibling()

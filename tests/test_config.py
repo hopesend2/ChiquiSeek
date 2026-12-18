@@ -26,7 +26,8 @@ def test_config_ignores_unknown_and_fills_missing(tmp_path):
     paths.config.write_text('max_uploads = 7\nfoo = "bar"\n', encoding="utf-8")
     cfg = load_config(paths)
     assert cfg.max_uploads == 7
-    assert cfg.max_downloads == Config().max_downloads
+    assert cfg.upload_speed_kbps == Config().upload_speed_kbps
+    assert not hasattr(cfg, "foo")
 
 
 def test_paths_and_download_dir(tmp_path):

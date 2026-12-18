@@ -66,21 +66,21 @@ class SearchView(Gtk.Box):
         rows: list[SearchRow] = self.table.selected()
         if not rows:
             return []
-        user, net = rows[0].user, rows[0].net
+        user = rows[0].user
         return [("Descargar", lambda: self.tab.download(rows, self.model)),
-                (f"Explorar a {user}", lambda: self.tab.browse_user(user, net)),
-                (f"Mensaje privado a {user}", lambda: self.tab.open_pm(user, net)),
+                (f"Explorar a {user}", lambda: self.tab.browse_user(user)),
+                (f"Mensaje privado a {user}", lambda: self.tab.open_pm(user)),
                 (f"Ignorar a {user}", lambda: self.tab.ignore(user))]
 
 
 class SearchTab(Gtk.Box):
-    def __init__(self, window: Gtk.Window, ctx: GuiContext, browse_user: Callable[[str, str], None],
-                 open_pm: Callable[[str, str], None]):
+    def __init__(self, window: Gtk.Window, ctx: GuiContext, browse_user: Callable[[str], None],
+                 open_pm: Callable[[str], None]):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8, margin_bottom=8,
                          margin_start=8, margin_end=8)
         self.window, self.ctx, self.browse_user, self.open_pm = window, ctx, browse_user, open_pm
         self.views: dict[str, SearchView] = {}
-        self.entry = Gtk.SearchEntry(placeholder_text="Buscar archivos en las redes conectadas…", hexpand=True)
+        self.entry = Gtk.SearchEntry(placeholder_text="Buscar archivos en Soulseek…", hexpand=True)
         self.entry.connect("activate", lambda _e: self.search())
         go = Gtk.Button(label="Buscar", css_classes=["suggested-action"])
         go.connect("clicked", lambda _b: self.search())
@@ -106,7 +106,7 @@ class SearchTab(Gtk.Box):
         if not q:
             return
 
-        def started(toks: list[str]) -> None:  # un tok por red conectada: todos van a la misma pestaña
+        def started(toks: list[str]) -> None:
             view = SearchView(self, SearchModel(toks[0], q))
             for tok in toks:
                 self.views[tok] = view
@@ -124,9 +124,8 @@ class SearchTab(Gtk.Box):
             view.add(r)
 
     def download(self, rows: list[SearchRow], model: SearchModel) -> None:
-        """Si el mismo archivo (misma `key`) lo tienen varios usuarios, el resto quedan como fuentes de reserva."""
         for row in rows:
-            self.ctx.run(self.ctx.app.download(row.user, row.item, model.alternatives(row)),
+            self.ctx.run(self.ctx.app.download(row.user, row.item),
                          lambda _id, n=row.name: self.ctx.toast(f"En cola: {n}"))
 
     def ignore(self, user: str) -> None:

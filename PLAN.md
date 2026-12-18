@@ -1,5 +1,10 @@
 # tgshare — Plan de implementación (v1)
 
+> **Nota (2026-12-18):** el hub propio de ChiquiSeek (red «tgshare», `tgshare/hub`, relé, cifrado entre peers,
+> huellas de identidad, descargas multi-fuente) se ha **eliminado**. La aplicación funciona solo sobre Soulseek.
+> Las secciones de este documento que hablan del hub son históricas.
+
+
 Aplicación de escritorio estilo **SoulseekQT** cuyo contenido compartido sale de **grupos y canales de Telegram**.
 El usuario inicia sesión con su Telegram, marca qué chats quiere compartir, la app genera en su PC una
 **lista de archivos compartidos** (virtual: carpetas = chats) y otros usuarios de tgshare pueden **buscar,

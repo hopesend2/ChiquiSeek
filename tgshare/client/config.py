@@ -9,9 +9,6 @@ import platformdirs
 import tomli_w
 
 APP_NAME = "tgshare"
-# Hub de la red por defecto (como el servidor de Soulseek: lo opera quien mantiene la red, no cada usuario).
-# Vacío hasta que haya uno publicado: entonces el asistente pide la dirección. Ejemplo: "wss://hub.tgshare.net".
-DEFAULT_HUB_URL = ""
 
 
 def default_data_dir() -> Path:
@@ -23,15 +20,10 @@ class Config:
     # Telegram (cada usuario usa el suyo; nunca incluir uno en el ejecutable)
     api_id: int = 0
     api_hash: str = ""
-    # Red tgshare (la contraseña no se guarda aquí)
-    hub_url: str = DEFAULT_HUB_URL
-    username: str = ""
-    peer_port: int = 0            # 0 = elegir uno libre
     upnp: bool = True
     # Transferencias
     download_dir: str = ""        # "" = <data_dir>/downloads (se resuelve en Paths)
     max_uploads: int = 2
-    max_downloads: int = 3
     upload_speed_kbps: int = 0    # 0 = sin límite
     download_speed_kbps: int = 0
     tg_daily_limit_gb: int = 20
@@ -62,10 +54,6 @@ class Paths:
     @property
     def session(self) -> Path:
         return self.data_dir / "telegram.session"
-
-    @property
-    def identity(self) -> Path:
-        return self.data_dir / "identity.key"
 
     @property
     def cache(self) -> Path:

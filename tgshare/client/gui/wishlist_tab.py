@@ -80,7 +80,7 @@ class WishlistTab(Gtk.Box):
 
     def _run_now(self) -> None:
         self.ctx.run(self.ctx.app.run_wishes(), lambda n: self.ctx.toast(
-            f"Buscando {n} deseo(s)…" if n else "No hay deseos activos o no estás conectado al hub."))
+            f"Buscando {n} deseo(s)…" if n else "No hay deseos activos o no estás conectado a Soulseek."))
 
     def _on_hit(self, hit: WishHit) -> None:
         for row in self.hits.add(hit):

@@ -14,7 +14,7 @@ from ..common.names import safe_dirname
 from .search_query import build_fts_query
 from .telegram.source import KINDS, TgChat, TgFile
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_TYPES = "document,audio,video"
 LOCAL_BASE = -(2**50)  # ids de «chat» de las carpetas locales: lejos de los de Telegram
 
@@ -114,8 +114,14 @@ CREATE TABLE peer_keys(
 );
 """
 
+# Se elimina todo lo de la red propia (hub): descargas entre peers y claves de identidad.
+SCHEMA_V4 = """
+DROP TABLE IF EXISTS downloads;
+DROP TABLE IF EXISTS peer_keys;
+"""
+
 # Migraciones: MIGRATIONS[n] lleva de la versión n-1 a la n. La versión 1 es el esquema inicial.
-MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3}
+MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4}
 
 
 def _now() -> str:
@@ -340,27 +346,6 @@ class Database:
             if old_f != new_f:
                 await self._refresh_fts_folder(chat_id, old_f, new_f)
 
-    # ---------- identidades de otros usuarios (TOFU) ----------
-    async def get_peer_key(self, user: str) -> str | None:
-        cur = await self.conn.execute("SELECT pub FROM peer_keys WHERE user=?", (user,))
-        row = await cur.fetchone()
-        return row["pub"] if row else None
-
-    async def pin_peer_key(self, user: str, pub: str) -> str:
-        """Fija la clave si no había ninguna; devuelve la que queda fijada (la de la primera vez)."""
-        await self.conn.execute("INSERT OR IGNORE INTO peer_keys(user, pub, first_seen) VALUES(?,?,?)",
-                                (user, pub, _now()))
-        await self.conn.commit()
-        return await self.get_peer_key(user) or pub
-
-    async def forget_peer_key(self, user: str) -> None:
-        await self.conn.execute("DELETE FROM peer_keys WHERE user=?", (user,))
-        await self.conn.commit()
-
-    async def list_peer_keys(self) -> list[tuple[str, str]]:
-        cur = await self.conn.execute("SELECT user, pub FROM peer_keys ORDER BY user")
-        return [(r["user"], r["pub"]) for r in await cur.fetchall()]
-
     async def migrate_chat(self, old_id: int, new_id: int) -> bool:
         """El grupo `old_id` pasó a ser el supergrupo `new_id`: éste hereda shared/alias/types y el viejo
         deja de compartirse (su índice se conserva). Devuelve True si hay que indexar el nuevo."""
@@ -578,58 +563,3 @@ class Database:
                 await self.conn.execute(
                     "DELETE FROM ignored_users WHERE username=? COLLATE NOCASE", (username,)
                 )
-
-    # ---------- descargas ----------
-    _DOWNLOAD_COLS = {"received", "state", "error", "sha256", "size", "local_path", "peer", "remote_id",
-                      "alts"}
-    FINAL_STATES = ("done", "cancelled")
-
-    async def add_download(self, peer: str, remote_id: int, remote_path: str, size: int, local_path: str,
-                           state: str = "queued_local", key: str | None = None,
-                           alts: str | None = None) -> int:
-        now = _now()
-        async with self.transaction():
-            cur = await self.conn.execute(
-                "INSERT INTO downloads(peer, remote_id, remote_path, size, local_path, state, created_at, "
-                "updated_at, key, alts) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                (peer, remote_id, remote_path, size, local_path, state, now, now, key, alts),
-            )
-        return cur.lastrowid
-
-    async def get_download(self, download_id: int) -> aiosqlite.Row | None:
-        cur = await self.conn.execute("SELECT * FROM downloads WHERE id=?", (download_id,))
-        return await cur.fetchone()
-
-    async def list_downloads(self, states: Iterable[str] | None = None) -> list[aiosqlite.Row]:
-        q, args = "SELECT * FROM downloads", []
-        if states is not None:
-            states = list(states)
-            q += f" WHERE state IN ({','.join('?' * len(states))})"
-            args = states
-        cur = await self.conn.execute(q + " ORDER BY id", args)
-        return list(await cur.fetchall())
-
-    async def update_download(self, download_id: int, **fields: Any) -> None:
-        bad = set(fields) - self._DOWNLOAD_COLS
-        if bad:
-            raise ValueError(f"columnas no permitidas: {bad}")
-        sets = ", ".join(f"{k}=?" for k in fields) + ", updated_at=?"
-        async with self.transaction():
-            await self.conn.execute(f"UPDATE downloads SET {sets} WHERE id=?",
-                                    (*fields.values(), _now(), download_id))
-
-    async def find_active_download(self, peer: str, remote_id: int) -> aiosqlite.Row | None:
-        cur = await self.conn.execute(
-            "SELECT * FROM downloads WHERE peer=? COLLATE NOCASE AND remote_id=? "
-            "AND state NOT IN ('done','cancelled','failed') ORDER BY id DESC",
-            (peer, remote_id),
-        )
-        return await cur.fetchone()
-
-    async def local_path_taken(self, local_path: str) -> bool:
-        cur = await self.conn.execute(
-            "SELECT 1 FROM downloads WHERE local_path=? COLLATE NOCASE "
-            "AND state NOT IN ('cancelled','failed')",
-            (local_path,),
-        )
-        return await cur.fetchone() is not None

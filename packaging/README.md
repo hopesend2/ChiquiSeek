@@ -36,7 +36,3 @@ flatpak run io.github.tgshare
 Las dependencias de Python se descargan de PyPI al construir (vale para uso local; para Flathub habría que
 fijarlas con `flatpak-pip-generator`). La bandeja del sistema (`pystray`) no se incluye en el Flatpak: al cerrar
 la ventana la aplicación sale. Alternativa sin Flatpak: ver «Instalar el cliente» en el README principal.
-
-## Hub (`deploy/`)
-
-Ver el README principal («Instalar un hub»): `deploy/docker-compose.yml`, `Dockerfile.hub` y `Caddyfile`.

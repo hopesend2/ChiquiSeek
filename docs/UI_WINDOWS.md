@@ -1,5 +1,10 @@
 # tgshare — Sistema de ventanas (base para el rediseño)
 
+> **Nota (2026-12-18):** el hub propio de ChiquiSeek (red «tgshare», `tgshare/hub`, relé, cifrado entre peers,
+> huellas de identidad, descargas multi-fuente) se ha **eliminado**. La aplicación funciona solo sobre Soulseek.
+> Las secciones de este documento que hablan del hub son históricas.
+
+
 Inventario de todas las ventanas, pestañas y diálogos de la GUI actual, con sus datos, acciones, estados y
 restricciones técnicas, para poder rediseñarlos con otra identidad visual **sin cambiar el comportamiento**.
 

@@ -1,5 +1,6 @@
-"""Trazado de depuración: registra (DEBUG) la entrada, salida, duración y errores de los métodos de las clases
-del cliente, y engancha los errores no capturados (Python, hilos, asyncio y GLib/GTK) al log.
+"""Trazado de depuración: registra (DEBUG) entrada, salida, duración y errores de los métodos del cliente.
+
+También engancha al log los errores no capturados (Python, hilos, asyncio y GLib/GTK).
 
 Los argumentos sensibles (contraseñas, api_hash, códigos, teléfono…) se sustituyen por `***` según el nombre del
 parámetro; además todo pasa por `SecretFilter` en `logs.py`."""

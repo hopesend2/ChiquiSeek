@@ -13,7 +13,6 @@ STATE_TEXT = {
     "transferring": "Transfiriendo", "done": "Completada", "failed": "Fallida", "cancelled": "Cancelada",
     "paused": "Pausada", "queued": "En cola",
 }
-MODE_TEXT = {"direct": "directo", "reverse": "inverso", "relay": "relé"}
 # estado → (icono simbólico, nivel de color); el color nunca es el único canal (sistema visual «papel»)
 STATE_STYLE = {
     "queued_local": ("content-loading-symbolic", "muted"), "queued": ("content-loading-symbolic", "muted"),
@@ -23,7 +22,7 @@ STATE_STYLE = {
     "cancelled": ("process-stop-symbolic", "muted"),
 }
 ACTIVE_STATES = {"queued_local", "connecting", "queued_remote", "transferring", "queued"}
-NET_TEXT = {"tgshare": "ChiquiSeek", "slsk": "Soulseek"}  # «tgshare» = id interno de la red del hub
+NET_TEXT = {"slsk": "Soulseek"}
 KIND_FILTERS = {"": "Todos", "audio": "Audio", "video": "Vídeo", "document": "Documentos", "photo": "Fotos"}
 
 
@@ -44,9 +43,8 @@ class TransferRow:
     state: str
     speed: float = 0.0
     error: str | None = None
-    mode: str | None = None
     pos: int | None = None
-    net: str = "tgshare"
+    net: str = "slsk"
 
     @property
     def percent(self) -> int:
@@ -70,9 +68,7 @@ class TransferRow:
 
     @property
     def status_text(self) -> str:
-        """Estado con el modo de conexión (directo / inverso / relé)."""
-        mode = f" · {MODE_TEXT[self.mode]}" if self.mode in MODE_TEXT else ""
-        return self.state_text + mode
+        return self.state_text
 
     @property
     def active(self) -> bool:
@@ -91,9 +87,8 @@ class TransferRow:
         return self.direction == "down" and self.state not in ("done", "cancelled")
 
     def cells(self) -> list[str]:
-        mode = f" · {MODE_TEXT[self.mode]}" if self.mode in MODE_TEXT else ""
         return ["↓" if self.direction == "down" else "↑", self.name, self.peer, format_size(self.size),
-                f"{self.percent} %", self.state_text + mode, format_speed(self.speed),
+                f"{self.percent} %", self.state_text, format_speed(self.speed),
                 NET_TEXT.get(self.net, self.net)]
 
 
@@ -109,7 +104,7 @@ class TransfersModel:
         key = (u.direction, u.id)
         new = key not in self.rows
         row = TransferRow(u.direction, u.id, u.peer, u.name, u.size, u.done, u.state, u.speed, u.error,
-                          u.mode or (None if new else self.rows[key].mode), u.pos, u.net)
+                          u.pos, u.net)
         self.rows[key] = row
         return row, new
 
@@ -117,7 +112,11 @@ class TransfersModel:
         return sorted(self.rows.values(), key=lambda r: (r.direction != "down", r.id))
 
     def clear_finished(self) -> None:
-        self.rows = {k: r for k, r in self.rows.items() if r.active or r.state in ("paused", "failed")}
+        self.rows = {k: r for k, r in self.rows.items() if r.active or r.state == "paused"}
+
+    def finished(self) -> list[TransferRow]:
+        """Filas que ya no hacen nada: terminadas, canceladas o fallidas."""
+        return [r for r in self.rows.values() if not r.active and r.state != "paused"]
 
 
 # ───────────────────────── búsquedas ─────────────────────────
@@ -133,7 +132,7 @@ class SearchRow:
     slots: int
     queue: int
     item: dict[str, Any] = field(repr=False)
-    net: str = "tgshare"
+    net: str = "slsk"
 
     def cells(self) -> list[str]:
         return [self.user, self.folder, self.name, format_size(self.size), format_duration(self.dur),
@@ -166,22 +165,6 @@ class SearchModel:
     @property
     def title(self) -> str:
         return self.query if len(self.query) <= 20 else self.query[:19] + "…"
-
-    def alternatives(self, row: SearchRow) -> list[tuple[str, dict[str, Any]]]:
-        """Otras fuentes del MISMO archivo (misma `key` y tamaño) entre los resultados, las mejores primero:
-        con huecos libres antes que sin ellos y, a igualdad, con menos cola."""
-        key = row.item.get("key")
-        if not key:
-            return []
-        same = [r for r in self.rows if r is not row and r.user.lower() != row.user.lower()
-                and r.net == row.net and r.item.get("key") == key and r.size == row.size]
-        same.sort(key=lambda r: (r.slots <= 0, r.queue))
-        out, seen = [], set()
-        for r in same:
-            if r.user.lower() not in seen:
-                seen.add(r.user.lower())
-                out.append((r.user, r.item))
-        return out
 
 
 # ───────────────────────── árbol remoto / propio ─────────────────────────
@@ -339,18 +322,17 @@ class ChatMsg:
 
 @dataclass
 class Conversation:
-    key: str            # "room:<nombre>" | "pm:<usuario>" (tgshare); "slsk:room:…" | "slsk:pm:…" (Soulseek)
+    key: str            # "room:<nombre>" | "pm:<usuario>"
     kind: str           # room | pm
     name: str
     lines: list[str] = field(default_factory=list)
     msgs: list[ChatMsg] = field(default_factory=list)
     users: list[str] = field(default_factory=list)
     unread: int = 0
-    net: str = "tgshare"
 
     @property
     def title(self) -> str:
-        return ("# " if self.kind == "room" else "@ ") + self.name + (" · Soulseek" if self.net == "slsk" else "")
+        return ("# " if self.kind == "room" else "@ ") + self.name
 
     def add(self, line: str, msg: ChatMsg | None = None) -> None:
         self.lines.append(line)
@@ -360,15 +342,12 @@ class Conversation:
 
 
 class ChatModel:
-    """Salas y conversaciones privadas abiertas, por (red, nombre). Lógica pura; la vista solo pinta.
+    """Salas y conversaciones privadas de Soulseek abiertas, por nombre. Lógica pura; la vista solo pinta."""
 
-    «ana» en tgshare y «ana» en Soulseek son personas distintas: nunca comparten conversación."""
-
-    def __init__(self, me: str = "", clock: Any = None, me_slsk: str = "") -> None:
+    def __init__(self, me: str = "", clock: Any = None) -> None:
         import time
 
         self.me = me
-        self.me_slsk = me_slsk
         self._clock = clock or time.localtime
         self.convs: dict[str, Conversation] = {}
         self.current: str | None = None
@@ -377,22 +356,19 @@ class ChatModel:
         t = self._clock()
         return f"{t.tm_hour:02d}:{t.tm_min:02d}"
 
-    def _me(self, net: str) -> str:
-        return self.me_slsk if net == "slsk" else self.me
-
-    def _msg(self, user: str, text: str, net: str = "tgshare") -> ChatMsg:
-        me = self._me(net)
+    def _msg(self, user: str, text: str) -> ChatMsg:
+        me = self.me
         mine = bool(me) and user.casefold() == me.casefold()
         return ChatMsg("me" if mine else "other", self._stamp(), user, text)
 
     @staticmethod
-    def key_for(kind: str, name: str, net: str = "tgshare") -> str:
-        return f"{'slsk:' if net == 'slsk' else ''}{kind}:{name.lower()}"
+    def key_for(kind: str, name: str) -> str:
+        return f"{kind}:{name.lower()}"
 
-    def _get(self, kind: str, name: str, net: str = "tgshare") -> Conversation:
-        key = self.key_for(kind, name, net)
+    def _get(self, kind: str, name: str) -> Conversation:
+        key = self.key_for(kind, name)
         if key not in self.convs:
-            self.convs[key] = Conversation(key, kind, name, net=net)
+            self.convs[key] = Conversation(key, kind, name)
             if self.current is None:
                 self.current = key
         return self.convs[key]
@@ -401,11 +377,11 @@ class ChatModel:
         if c.key != self.current:
             c.unread += 1
 
-    def open_room(self, name: str, net: str = "tgshare") -> Conversation:
-        return self._get("room", name, net)
+    def open_room(self, name: str) -> Conversation:
+        return self._get("room", name)
 
-    def open_pm(self, user: str, net: str = "tgshare") -> Conversation:
-        return self._get("pm", user, net)
+    def open_pm(self, user: str) -> Conversation:
+        return self._get("pm", user)
 
     def close(self, key: str) -> None:
         self.convs.pop(key, None)
@@ -417,32 +393,32 @@ class ChatModel:
             self.current = key
             self.convs[key].unread = 0
 
-    def on_room_message(self, room: str, user: str, text: str, net: str = "tgshare") -> Conversation:
-        c = self._get("room", room, net)
-        c.add(f"[{self._stamp()}] {user}: {text}", self._msg(user, text, net))
+    def on_room_message(self, room: str, user: str, text: str) -> Conversation:
+        c = self._get("room", room)
+        c.add(f"[{self._stamp()}] {user}: {text}", self._msg(user, text))
         self._touch(c)
         return c
 
-    def on_pm(self, user: str, text: str, net: str = "tgshare") -> Conversation:
-        c = self._get("pm", user, net)
-        c.add(f"[{self._stamp()}] {user}: {text}", self._msg(user, text, net))
+    def on_pm(self, user: str, text: str) -> Conversation:
+        c = self._get("pm", user)
+        c.add(f"[{self._stamp()}] {user}: {text}", self._msg(user, text))
         self._touch(c)
         return c
 
-    def on_own_pm(self, user: str, text: str, net: str = "tgshare") -> Conversation:
-        c = self._get("pm", user, net)
-        me = self._me(net)
+    def on_own_pm(self, user: str, text: str) -> Conversation:
+        c = self._get("pm", user)
+        me = self.me
         c.add(f"[{self._stamp()}] {me or 'yo'}: {text}", ChatMsg("me", self._stamp(), me or "yo", text))
         return c
 
-    def on_users(self, room: str, users: list[str], net: str = "tgshare") -> Conversation:
-        c = self._get("room", room, net)
+    def on_users(self, room: str, users: list[str]) -> Conversation:
+        c = self._get("room", room)
         c.users = sorted(users, key=str.casefold)
         c.add(f"— Entras en «{room}» ({len(users)} usuarios) —")
         return c
 
-    def on_presence(self, room: str, user: str, joined: bool, net: str = "tgshare") -> Conversation:
-        c = self._get("room", room, net)
+    def on_presence(self, room: str, user: str, joined: bool) -> Conversation:
+        c = self._get("room", room)
         if joined and user in c.users:  # ya estaba en la lista (agrupación de entradas): sin aviso repetido
             return c
         if joined and user not in c.users:

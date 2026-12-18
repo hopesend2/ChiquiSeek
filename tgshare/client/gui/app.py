@@ -23,7 +23,6 @@ MISSING_GTK = """No se encontró GTK4 + libadwaita para Python (PyGObject).
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="tgshare-gui", description="ChiquiSeek: comparte los archivos de tus chats.")
     p.add_argument("--data-dir", type=Path, help="directorio de datos (permite varias instancias)")
-    p.add_argument("--hub", help="URL del hub (sustituye a la de la configuración)")
     return p.parse_args(argv)
 
 
@@ -61,10 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     log.info("GTK %s.%s.%s · libadwaita %s.%s.%s", Gtk.get_major_version(), Gtk.get_minor_version(),
              Gtk.get_micro_version(), Adw.get_major_version(), Adw.get_minor_version(), Adw.get_micro_version())
     cfg = load_config(paths)
-    log.info("config: hub_url=%r username=%r slsk_enabled=%s slsk_username=%r api_id_set=%s",
-             cfg.hub_url, cfg.username, cfg.slsk_enabled, getattr(cfg, "slsk_username", ""), bool(cfg.api_id))
-    if args.hub:
-        cfg.hub_url = args.hub
+    log.info("config: slsk_enabled=%s slsk_username=%r api_id_set=%s",
+             cfg.slsk_enabled, cfg.slsk_username, bool(cfg.api_id))
 
     def post(fn) -> None:
         GLib.idle_add(lambda: (fn(), GLib.SOURCE_REMOVE)[1])
@@ -101,9 +98,8 @@ def main(argv: list[str] | None = None) -> int:
         if state["tray"]:
             state["tray"].start()
         win.present()
-        win.transfers.load_existing()
         step = win.first_step()
-        if step is not None or core.hub is None:
+        if step is not None or core.slsk is None:
             win.show_wizard(step or "account")
 
     gtk_app.connect("activate", activate)

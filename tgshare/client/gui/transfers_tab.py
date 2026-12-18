@@ -64,7 +64,8 @@ class TransfersTab(Gtk.Box):
         for label, fn in [("Pausar", lambda: self._act("pause", lambda r: r.can_pause)),
                           ("Reanudar", lambda: self._act("resume", lambda r: r.can_resume)),
                           ("Cancelar", lambda: self._act("cancel", lambda r: r.can_cancel)),
-                          ("Abrir carpeta", self._open_folder), ("Limpiar terminadas", self._clear)]:
+                          ("Abrir carpeta", self._open_folder), ("Quitar", self._remove_selected),
+                          ("Limpiar terminadas", self._clear)]:
             bar.append(btn(label, fn))
         self.append(bar)
 
@@ -82,18 +83,6 @@ class TransfersTab(Gtk.Box):
                                      ("Abrir carpeta", self._open_folder)])
         self.append(self.table.widget)
         ctx.on(TransferUpdate, self._on_update)
-
-    def load_existing(self) -> None:
-        """Descargas guardadas de sesiones anteriores."""
-        async def load():
-            return [TransferUpdate("down", r["id"], r["peer"], Path(r["local_path"]).name, r["size"], r["received"],
-                                   r["state"], error=r["error"]) for r in await self.ctx.app.db.list_downloads()]
-
-        def show(updates) -> None:
-            for u in updates:
-                self._on_update(u)
-
-        self.ctx.run(load(), show)
 
     def _on_update(self, u: TransferUpdate) -> None:
         row, new = self.model.apply(u)
@@ -130,7 +119,17 @@ class TransfersTab(Gtk.Box):
             Gtk.FileLauncher.new(Gio.File.new_for_path(
                 str(self.ctx.app.paths.download_dir(self.ctx.app.cfg)))).launch(self.window, None, None)
 
-    def _clear(self) -> None:
-        self.model.clear_finished()
+    def _remove_selected(self) -> None:
+        """Quita de la lista las filas seleccionadas que no estén en curso (también las fallidas)."""
+        rows = [r for r in self.table.selected() if not r.active and r.state != "paused"]
+        self._drop(rows)
+
+    def _drop(self, rows: list[TransferRow]) -> None:
+        for r in rows:
+            self.ctx.run(self.ctx.app.remove_transfer(r.id, r.direction))
+            self.model.rows.pop((r.direction, r.id), None)
         self.objs = {k: o for k, o in self.objs.items() if k in self.model.rows}
         self.table.set_rows(self.objs.values())
+
+    def _clear(self) -> None:
+        self._drop(self.model.finished())

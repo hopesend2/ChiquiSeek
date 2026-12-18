@@ -1,4 +1,4 @@
-"""Filtro de logging que oculta secretos (compartido por el cliente y el hub)."""
+"""Filtro de logging que oculta secretos."""
 from __future__ import annotations
 
 import logging

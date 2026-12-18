@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 
-from nodeutil import CHAT
+from support import CHAT
 
 from tgshare.client.config import Config, Paths
 from tgshare.client.core import App
@@ -59,8 +59,7 @@ async def test_migracion_ignora_protegido_o_no_compartido(tmp_path):
 async def test_telegram_reintenta_hasta_conectar(tmp_path):
     src = FakeTelegramSource([CHAT], [], authorized=True)
     src.available = False
-    app = App(Paths(tmp_path / "a"), Config(api_id=1, api_hash="h"), lambda *_: src, tg_retry=(0.05, 0.1),
-              upnp_factory=lambda port, **kw: _NoUpnp())
+    app = App(Paths(tmp_path / "a"), Config(api_id=1, api_hash="h"), lambda *_: src, tg_retry=(0.05, 0.1))
     states: list[str] = []
     app.bus.subscribe(TelegramStatus, lambda e: states.append(e.state))
     await app.start()
@@ -74,13 +73,3 @@ async def test_telegram_reintenta_hasta_conectar(tmp_path):
         assert app.tg_state == "connected" and states[0] == "offline"
     finally:
         await app.stop()
-
-
-class _NoUpnp:
-    status = "disabled"
-
-    async def open(self):
-        return self.status
-
-    async def close(self):
-        pass

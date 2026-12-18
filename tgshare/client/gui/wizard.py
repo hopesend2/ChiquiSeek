@@ -1,4 +1,4 @@
-"""Asistente de primer arranque: api_id/hash → QR (o teléfono → código) → 2FA → cuenta de ChiquiSeek (PLAN.md 6.2)."""
+"""Asistente de primer arranque: api_id/hash → QR (o teléfono → código) → 2FA → cuenta de Soulseek (PLAN.md 6.2)."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -18,7 +18,7 @@ STEPS = ("api", "qr", "phone", "code", "password", "account")
 
 
 class Wizard(Adw.Window):
-    """`start` = primer paso a mostrar según el estado. `on_done` se llama cuando hay hub conectado."""
+    """`start` = primer paso a mostrar según el estado. `on_done` se llama cuando hay sesión en Soulseek."""
 
     def __init__(self, parent: Gtk.Window | None, ctx: GuiContext, start: str, on_done: Callable[[], None]):
         super().__init__(transient_for=parent, modal=True, default_width=460, default_height=560,

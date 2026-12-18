@@ -46,7 +46,7 @@ from .transfers import TgTransferManager
 log = logging.getLogger(__name__)
 
 NET = mapping.NET
-SLSK_ID_BASE = 1_000_000_000  # los ids de transferencia de Soulseek no chocan con `downloads.id`
+SLSK_ID_BASE = 1_000_000_000
 
 
 class LoginRejected(Exception):
@@ -297,6 +297,17 @@ class SlskNet:
 
     async def cancel(self, did: int) -> None:
         await self.client.transfers.abort(self._transfer(did))
+
+    async def remove(self, did: int) -> None:
+        """Quita la transferencia de la lista de aioslsk (aborta antes si seguía en curso)."""
+        t = self._by_n.get(did)
+        if t is None:
+            return
+        try:
+            await self.client.transfers.remove(t)
+        finally:
+            self._by_n.pop(did, None)
+            self._n_of.pop(id(t), None)
 
     async def send_pm(self, user: str, text: str) -> None:
         await self.client.execute(PrivateMessageCommand(user, text))
