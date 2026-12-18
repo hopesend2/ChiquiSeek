@@ -1,1 +1,0 @@
-"""Red: hub y peers."""
