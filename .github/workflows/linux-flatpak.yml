@@ -1,0 +1,31 @@
+name: Linux Flatpak
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar flatpak-builder y runtime GNOME 48
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder rsync
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+      - name: Construir bundle
+        run: bash packaging/linux/build.sh "$GITHUB_WORKSPACE/out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChiquiSeek-flatpak
+          path: out/ChiquiSeek.flatpak
+      - name: Adjuntar a la release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/ChiquiSeek.flatpak
