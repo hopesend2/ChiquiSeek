@@ -20,6 +20,7 @@ class Row(GObject.Object):
     def __init__(self, data: Any):
         super().__init__()
         self.data = data
+        self._live: dict[int, tuple[Callable, Any, Gtk.ListItem]] = {}  # celdas visibles ahora: id(item) → (bind, f, li)
 
 
 class TreeRow(Row):
@@ -128,11 +129,27 @@ class Table:
                   lambda _f, li: bind(li.get_child(), _unwrap(li.get_item())), width, expand)
 
     def _add(self, title: str, setup, bind, width: int, expand: bool, unbind=None) -> None:
+        def _row(li: Gtk.ListItem) -> Row | None:
+            item = li.get_item()
+            if isinstance(item, Gtk.TreeListRow):
+                item = item.get_item()
+            return item if isinstance(item, Row) and not isinstance(item, TreeRow) else None
+
+        def bind_live(f, li: Gtk.ListItem) -> None:
+            bind(f, li)
+            if (r := _row(li)) is not None:  # para poder repintar la celda en sitio (ver `refresh`)
+                r._live[id(li)] = (bind, f, li)
+
+        def unbind_live(f, li: Gtk.ListItem) -> None:
+            if (r := _row(li)) is not None:
+                r._live.pop(id(li), None)
+            if unbind is not None:
+                unbind(f, li)
+
         factory = Gtk.SignalListItemFactory()
         factory.connect("setup", setup)
-        factory.connect("bind", bind)
-        if unbind is not None:
-            factory.connect("unbind", unbind)
+        factory.connect("bind", bind_live)
+        factory.connect("unbind", unbind_live)
         col = Gtk.ColumnViewColumn(title=title, factory=factory, resizable=True, expand=expand)
         if width > 0:
             col.set_fixed_width(width)
@@ -148,9 +165,10 @@ class Table:
         return obj
 
     def refresh(self, obj: Row) -> None:
-        found, pos = self.store.find(obj)
-        if found:
-            self.store.items_changed(pos, 1, 1)
+        """Repinta las celdas visibles de la fila. `items_changed(pos, 1, 1)` no vuelve a enlazar la fila en
+        Gtk.ColumnView, y quitar/reinsertar la fila perdería la selección en cada actualización."""
+        for bind, f, li in list(obj._live.values()):
+            bind(f, li)
 
     def set_tree(self, children: list[tuple[Any, list[str]]]) -> None:
         self._stores.clear()

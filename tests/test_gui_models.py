@@ -260,3 +260,14 @@ def test_arbol_de_busqueda_incremental():
     created, _ = add_to_tree(root, c)
     assert created[0].name == "Bob" and created[1].name == "B"  # carpeta nueva bajo un usuario existente
     assert root.children["bob"].n == 3
+
+
+def test_percent_text_decimal_and_upload_cancel():
+    from tgshare.client.events import TransferUpdate
+    from tgshare.client.gui.models import TransfersModel
+
+    m = TransfersModel()
+    row, _ = m.apply(TransferUpdate("up", 7, "u", "f.m4a", 1000, 8, "transferring", 0.0, None))
+    assert row.percent_text == "0,8 %" and row.can_cancel and not row.can_pause
+    row, _ = m.apply(TransferUpdate("up", 7, "u", "f.m4a", 1000, 8, "failed", 0.0, None))
+    assert not row.can_cancel

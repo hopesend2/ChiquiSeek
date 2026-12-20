@@ -24,6 +24,7 @@ from aioslsk.exceptions import AuthenticationError
 from aioslsk.settings import Settings
 from aioslsk.transfer.cache import TransferShelveCache
 from aioslsk.transfer.model import Transfer, TransferDirection
+from aioslsk.transfer.state import TransferState
 
 from ..config import Config, Paths, save_config
 from ..events import (
@@ -298,16 +299,26 @@ class SlskNet:
     async def cancel(self, did: int) -> None:
         await self.client.transfers.abort(self._transfer(did))
 
-    async def remove(self, did: int) -> None:
-        """Quita la transferencia de la lista de aioslsk (aborta antes si seguía en curso)."""
+    # estados en los que quitar de la lista no cancela nada (aioslsk aborta antes de borrar)
+    _REMOVABLE = (TransferState.COMPLETE, TransferState.ABORTED, TransferState.FAILED,
+                  TransferState.INCOMPLETE)
+
+    async def remove(self, did: int) -> bool:
+        """Quita una transferencia YA terminada, fallida o cancelada de la lista de aioslsk.
+
+        Devuelve False (sin tocar nada) si sigue en cola, en curso o pausada: `remove` la abortaría."""
         t = self._by_n.get(did)
         if t is None:
-            return
+            return True  # ya no existe: para la GUI es como si estuviera quitada
+        if t.state.VALUE not in self._REMOVABLE:
+            log.info("no se quita %s de %s: sigue %s", t.remote_path, t.username, t.state.VALUE.name)
+            return False
         try:
             await self.client.transfers.remove(t)
         finally:
             self._by_n.pop(did, None)
             self._n_of.pop(id(t), None)
+        return True
 
     async def send_pm(self, user: str, text: str) -> None:
         await self.client.execute(PrivateMessageCommand(user, text))

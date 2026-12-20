@@ -136,8 +136,8 @@ class TgTransferManager(TransferManager):
         super().manage_transfers()
 
     def _sweep_stuck_uploads(self) -> None:
-        """Libera subidas que aioslsk cree en curso pero que llevan SWEEP_SECS sin cambiar (tarea muerta,
-        conexión zombi…): ocupan un slot y bloquean el resto de archivos del mismo usuario."""
+        """Libera subidas «en curso» sin cambios durante SWEEP_SECS (tarea muerta, conexión zombi…):
+        ocupan un slot y bloquean el resto de archivos del mismo usuario."""
         seen, now = getattr(self, "_progress_seen", {}), time.monotonic()
         self._progress_seen = fresh = {}
         for t in self.get_uploading():
@@ -145,8 +145,9 @@ class TgTransferManager(TransferManager):
             old = seen.get(id(t))
             fresh[id(t)] = (sig, now) if old is None or old[0] != sig else old
             if now - fresh[id(t)][1] >= SWEEP_SECS:
-                log.warning("subida: atascada sin actividad, se libera el slot | usuario=%s remoto=%r estado=%s "
-                            "enviado=%s", t.username, t.remote_path, t.state.VALUE.name, t.bytes_transfered)
+                log.warning("subida: atascada sin actividad, se libera el slot | usuario=%s remoto=%r "
+                            "estado=%s enviado=%s", t.username, t.remote_path, t.state.VALUE.name,
+                            t.bytes_transfered)
                 fresh.pop(id(t))
                 for task in t.cancel_tasks():
                     task.cancel()

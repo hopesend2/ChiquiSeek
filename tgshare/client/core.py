@@ -364,10 +364,11 @@ class App:
     async def cancel(self, did: int) -> None:
         await self._need_slsk().cancel(did)
 
-    async def remove_transfer(self, did: int, direction: str = "down") -> None:
-        """Quita una transferencia terminada, fallida o cancelada de la lista."""
+    async def remove_transfer(self, did: int, direction: str = "down") -> bool:
+        """Quita una transferencia terminada, fallida o cancelada de la lista. False si sigue viva."""
         if self.slsk is not None:
-            await self.slsk.remove(did)
+            return await self.slsk.remove(did)
+        return True
 
     async def set_ignored(self, user: str, ignored: bool = True) -> None:
         await self.db.set_ignored(user, ignored)

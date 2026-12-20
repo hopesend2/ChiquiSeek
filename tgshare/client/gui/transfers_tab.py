@@ -129,11 +129,24 @@ class TransfersTab(Gtk.Box):
         self._drop(rows)
 
     def _drop(self, rows: list[TransferRow]) -> None:
-        for r in rows:
-            self.ctx.run(self.ctx.app.remove_transfer(r.id, r.direction))
-            self.model.rows.pop((r.direction, r.id), None)
-        self.objs = {k: o for k, o in self.objs.items() if k in self.model.rows}
-        self.table.set_rows(self.objs.values())
+        """Quita filas de la lista. Solo olvida las que el backend confirma: si una sigue viva, se queda."""
+        if not rows:
+            return
+
+        async def remove() -> list[TransferRow]:
+            done = []
+            for r in rows:
+                if await self.ctx.app.remove_transfer(r.id, r.direction) is not False:
+                    done.append(r)
+            return done
+
+        def forget(done: list[TransferRow]) -> None:
+            for r in done:
+                self.model.rows.pop((r.direction, r.id), None)
+            self.objs = {k: o for k, o in self.objs.items() if k in self.model.rows}
+            self.table.set_rows(self.objs.values())
+
+        self.ctx.run(remove(), forget)
 
     def _clear(self) -> None:
         self._drop(self.model.finished())
