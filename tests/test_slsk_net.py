@@ -255,3 +255,17 @@ async def test_download_path_is_confined_and_sanitized(env):
     for hostile in ("@@x\\..\\..\\evil.exe", "C:\\Windows\\..\\CON", "@@x\\a:b*?.mp3"):
         d, f = mgr.calculate_download_path(hostile)
         assert d == base and not set(':*?\\/"<>|') & set(f) and f not in ("", ".", "..")
+
+
+async def test_download_goes_into_source_folder(env):
+    import os
+
+    net, *_ = env
+    c = net._default_factory(net.build_settings("ana", "pw"), net)
+    mgr = c.shares
+    base = mgr.get_download_directory()
+    d, f = mgr.calculate_download_path("@@Comunidad\\Audio\\Libro: uno?\\Cap 1.mp3")
+    assert d == os.path.join(base, "Libro uno") and f == "Cap 1.mp3"
+    # sin carpeta utilizable (raíz compartida, unidad, ..) → directamente en la carpeta de descargas
+    for p in ("@@Comunidad\\x.mp3", "C:\\x.mp3", "x.mp3", "@@a\\..\\x.mp3"):
+        assert mgr.calculate_download_path(p)[0] == base

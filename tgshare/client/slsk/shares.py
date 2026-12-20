@@ -9,16 +9,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from aioslsk.events import ScanCompleteEvent
+from aioslsk.naming import chain_strategies
 from aioslsk.protocol.primitives import Attribute, FileData
 from aioslsk.shares import utils as _slsk_utils
 from aioslsk.shares.manager import SharesManager
 from aioslsk.shares.model import SharedDirectory, SharedItem
+from aioslsk.utils import split_remote_path
 
-from ...common.names import safe_filename
+from ...common.names import safe_dirname, safe_filename
 from ..events import EventBus, SharesChanged
 from ..shares.tree import ShareTree
 
@@ -179,10 +182,26 @@ class DbSharesManager(SharesManager):
         await self.rebuild()
 
     # ---------- descargas ----------
+    @staticmethod
+    def _source_folder(remote_path: str) -> str | None:
+        """Carpeta que contiene el archivo en el origen (solo la última), saneada. None si no hay una
+        utilizable: raíz compartida `@@…`, unidad `C:` o componentes como `.`/`..`."""
+        parts = split_remote_path(remote_path)
+        if len(parts) < 2:
+            return None
+        folder = parts[-2]
+        if folder.startswith("@@") or re.match(r"[a-zA-Z]:", folder) or folder.strip(". ") == "":
+            return None
+        return safe_dirname(folder)
+
     def calculate_download_path(self, remote_path: str) -> tuple[str, str]:
-        """El nombre lo manda el otro extremo: se sanea y el destino queda dentro de `shares.download`."""
+        """Se guarda en `shares.download/<carpeta de origen>/<archivo>` (la carpeta se crea al empezar la
+        descarga). Los nombres los manda el otro extremo: se sanean y el destino queda dentro de
+        `shares.download`."""
         download_dir = self.get_download_directory()
-        local_dir, filename = super().calculate_download_path(remote_path)
+        folder = self._source_folder(remote_path)
+        target = os.path.join(download_dir, folder) if folder else download_dir
+        local_dir, filename = chain_strategies(self.naming_strategies, remote_path, target)
         try:
             inside = os.path.commonpath([download_dir, os.path.abspath(local_dir)]) == download_dir
         except ValueError:  # otra unidad
