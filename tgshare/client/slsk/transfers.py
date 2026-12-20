@@ -37,6 +37,34 @@ log = logging.getLogger(__name__)
 UPSTREAM_UPLOAD_FILE_SHA256 = "dfe4566c3a5a428ec393ab31ffb6098438d9f3aa1dc7da459b7837ab1e74ad62"
 
 
+STALL_SECS = 180   # sin enviar ni un byte durante tanto → se corta la subida y se libera el slot
+SWEEP_SECS = 600   # red de seguridad: subida «en curso» sin cambios durante tanto → se da por fallida
+
+
+class UploadStalled(Exception):
+    """La subida no avanzó durante STALL_SECS (Telegram o el receptor dejaron de responder)."""
+
+
+async def _send_watched(coro, transfer: Transfer, stall: float = STALL_SECS, tick: float = 5.0) -> None:
+    """Ejecuta `coro` (el envío) y lo cancela si `transfer.bytes_transfered` no cambia durante `stall` s."""
+    task = asyncio.ensure_future(coro)
+    last, since = transfer.bytes_transfered, time.monotonic()
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=tick)
+            if done:
+                return task.result()
+            now = time.monotonic()
+            if transfer.bytes_transfered != last:
+                last, since = transfer.bytes_transfered, now
+            elif now - since >= stall:
+                raise UploadStalled(f"sin progreso desde hace {now - since:.0f} s")
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 class DailyLimitExceeded(Exception):
     """Se superó el límite diario de bajada desde Telegram a mitad de una subida."""
 
@@ -103,6 +131,27 @@ class TgTransferManager(TransferManager):
         super().__init__(*args, **kwargs)
         self.db, self.streamer, self.uploads, self.bus = db, streamer, uploads, bus
 
+    def manage_transfers(self):
+        self._sweep_stuck_uploads()
+        super().manage_transfers()
+
+    def _sweep_stuck_uploads(self) -> None:
+        """Libera subidas que aioslsk cree en curso pero que llevan SWEEP_SECS sin cambiar (tarea muerta,
+        conexión zombi…): ocupan un slot y bloquean el resto de archivos del mismo usuario."""
+        seen, now = getattr(self, "_progress_seen", {}), time.monotonic()
+        self._progress_seen = fresh = {}
+        for t in self.get_uploading():
+            sig = (t.state.VALUE, t.bytes_transfered)
+            old = seen.get(id(t))
+            fresh[id(t)] = (sig, now) if old is None or old[0] != sig else old
+            if now - fresh[id(t)][1] >= SWEEP_SECS:
+                log.warning("subida: atascada sin actividad, se libera el slot | usuario=%s remoto=%r estado=%s "
+                            "enviado=%s", t.username, t.remote_path, t.state.VALUE.name, t.bytes_transfered)
+                fresh.pop(id(t))
+                for task in t.cancel_tasks():
+                    task.cancel()
+                asyncio.ensure_future(t.state.fail())
+
     def _tg_over_limit(self) -> Callable[[], bool]:
         """True solo si el último trozo salió de Telegram (no de la caché) y ya se pasó del límite."""
         last = [self.uploads.used_now()]
@@ -141,10 +190,8 @@ class TgTransferManager(TransferManager):
 
             handle = StreamReaderFile(self.streamer, row, transfer.bytes_transfered, self._tg_over_limit())
             async with aclosing(handle):
-                await connection.send_file(
-                    handle,
-                    transfer._transfer_progress_callback
-                )
+                await _send_watched(connection.send_file(handle, transfer._transfer_progress_callback),
+                                    transfer)
 
         except (DailyLimitExceeded, TelegramUnavailable, FloodWait, OSError) as e:
             if isinstance(e, DailyLimitExceeded):
@@ -152,6 +199,12 @@ class TgTransferManager(TransferManager):
             log.warning("error leyendo de Telegram (%s) : %s | %s", type(e).__name__, transfer,
                         _summary(transfer, handle, t_start, cached, size))
             await transfer.state.fail(reason=FailReason.FILE_READ_ERROR)
+            await connection.disconnect(CloseReason.REQUESTED)
+
+        except UploadStalled as e:
+            log.warning("subida: atascada, se corta para liberar el slot (%s) | %s", e,
+                        _summary(transfer, handle, t_start, cached, size))
+            await transfer.state.fail()
             await connection.disconnect(CloseReason.REQUESTED)
 
         except ConnectionWriteError as e:

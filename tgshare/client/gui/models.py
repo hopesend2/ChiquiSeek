@@ -51,6 +51,15 @@ class TransferRow:
         return 100 if self.state == "done" else min(100, self.done * 100 // self.size) if self.size else 0
 
     @property
+    def percent_text(self) -> str:
+        """Porcentaje con un decimal: en archivos de GB el entero se queda en «0 %» durante minutos."""
+        if self.state == "done":
+            return "100 %"
+        if not self.size:
+            return "0 %"
+        return f"{min(100.0, self.done * 100 / self.size):.1f} %".replace(".", ",")
+
+    @property
     def state_text(self) -> str:
         text = STATE_TEXT.get(self.state, self.state)
         if self.state == "queued_remote" and self.pos:
@@ -84,11 +93,13 @@ class TransferRow:
 
     @property
     def can_cancel(self) -> bool:
-        return self.direction == "down" and self.state not in ("done", "cancelled")
+        # las subidas también se pueden cancelar: es la única forma de liberar un slot atascado
+        return self.state not in ("done", "cancelled", "failed") if self.direction == "up" \
+            else self.state not in ("done", "cancelled")
 
     def cells(self) -> list[str]:
         return ["↓" if self.direction == "down" else "↑", self.name, self.peer, format_size(self.size),
-                f"{self.percent} %", self.state_text, format_speed(self.speed),
+                self.percent_text, self.state_text, format_speed(self.speed),
                 NET_TEXT.get(self.net, self.net)]
 
 

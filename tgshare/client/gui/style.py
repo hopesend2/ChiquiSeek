@@ -57,6 +57,9 @@ textview, textview text { background: %(bg0)s; color: %(ink)s; }
 list.boxed-list, scrolledwindow > listview, scrolledwindow > list { background: %(bg0)s; color: %(ink)s; }
 progressbar progress { background: %(accent)s; border-radius: 6px; }
 progressbar trough { background: %(bg2)s; border-radius: 6px; min-height: 6px; }
+progressbar.xfer-live progress { background: %(accent)s; }
+progressbar.xfer-live trough { min-height: 10px; }
+label.xfer-live { font-weight: bold; }
 toast { border-radius: 10px; }
 
 .status-pill { background: %(bg2)s; color: %(ink)s; border-radius: 999px; padding: 3px 10px; font-size: 12px; }

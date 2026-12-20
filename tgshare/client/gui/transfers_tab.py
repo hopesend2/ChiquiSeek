@@ -20,14 +20,18 @@ def _progress_setup() -> Gtk.Widget:
     box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
     bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, width_request=80, hexpand=True)
     box.append(bar)
-    box.append(Gtk.Label(xalign=1, width_chars=6, hexpand=False, css_classes=["figure"]))
+    box.append(Gtk.Label(xalign=1, width_chars=7, hexpand=False, css_classes=["figure"]))
     return box
 
 
 def _progress_bind(box: Gtk.Box, row: TransferRow) -> None:
     bar, label = box.get_first_child(), box.get_last_child()
-    bar.set_fraction(row.percent / 100)
-    label.set_text(f"{row.percent} %")
+    live = row.state == "transferring"
+    frac = row.percent / 100 if not row.size else min(1.0, row.done / row.size)
+    bar.set_fraction(max(frac, 0.02) if live else frac)  # que una subida en curso siempre se vea
+    label.set_text(row.percent_text)
+    for w in (bar, label):
+        (w.add_css_class if live else w.remove_css_class)("xfer-live")
 
 
 def _state_setup() -> Gtk.Widget:
