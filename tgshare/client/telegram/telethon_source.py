@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -29,6 +30,9 @@ from .source import (
 log = logging.getLogger(__name__)
 
 REQ = 512 * 1024  # tamaño de petición MTProto; los offsets deben ir alineados a esto
+PREFETCH_CHUNKS = 8      # lectura anticipada: ~4 MB de buffer entre Telegram y el envío
+CHUNK_TIMEOUT = 25.0     # sin recibir un trozo durante tanto → se reabre el flujo (conexión colgada)
+MAX_REOPENS = 4          # reaperturas seguidas sin progreso antes de rendirse
 
 FILTERS = {
     "document": T.InputMessagesFilterDocument,
@@ -96,6 +100,38 @@ async def drop_prefix(chunks: AsyncIterator[bytes], skip: int) -> AsyncIterator[
             if not chunk:
                 continue
         yield chunk
+
+
+async def _prefetch(chunks: AsyncIterator[bytes], depth: int, timeout: float) -> AsyncIterator[bytes]:
+    """Lee `chunks` por adelantado (hasta `depth` trozos) para absorber parones cortos de Telegram.
+
+    Lanza TimeoutError si no llega ningún trozo en `timeout` s. Cancela la lectura al cerrarse.
+    """
+    queue: asyncio.Queue = asyncio.Queue(maxsize=depth)
+    end = object()
+
+    async def produce() -> None:
+        try:
+            async for c in chunks:
+                await queue.put(c)
+            await queue.put(end)
+        except asyncio.CancelledError:
+            raise
+        except BaseException as e:  # se reenvía al consumidor
+            await queue.put(e)
+
+    task = asyncio.ensure_future(produce())
+    try:
+        while True:
+            item = await asyncio.wait_for(queue.get(), timeout)
+            if item is end:
+                return
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 class TelethonSource:
@@ -206,9 +242,31 @@ class TelethonSource:
             raise FloodWait(e.seconds) from e
 
     async def open_stream(self, chat_id: int, msg_id: int, offset: int) -> AsyncIterator[bytes]:
+        """Trozos del archivo desde `offset`, con lectura anticipada y recuperación de parones.
+
+        Si Telegram no entrega nada durante CHUNK_TIMEOUT s (conexión zombi) o la conexión se cae, se
+        reabre el flujo desde el byte donde se quedó, hasta MAX_REOPENS veces seguidas sin progreso.
+        """
+        pos, failures = offset, 0
+        while True:
+            try:
+                async for chunk in self._stream_once(chat_id, msg_id, pos):
+                    yield chunk
+                    pos += len(chunk)
+                    failures = 0
+                return
+            except (TimeoutError, OSError, ConnectionError, TelegramUnavailable) as e:
+                failures += 1
+                if failures > MAX_REOPENS:
+                    raise TelegramUnavailable(f"Telegram no responde ({type(e).__name__}: {e})") from e
+                log.warning("flujo de Telegram interrumpido en %d (%s); reabriendo (%d/%d)",
+                            pos, type(e).__name__, failures, MAX_REOPENS)
+                await asyncio.sleep(min(failures, 3))
+
+    async def _stream_once(self, chat_id: int, msg_id: int, offset: int) -> AsyncIterator[bytes]:
         # SIEMPRE volver a pedir el mensaje: la file_reference caduca.
         try:
-            m = await self.client.get_messages(chat_id, ids=msg_id)
+            m = await asyncio.wait_for(self.client.get_messages(chat_id, ids=msg_id), CHUNK_TIMEOUT)
         except (OSError, ConnectionError) as e:
             raise TelegramUnavailable(str(e)) from e
         except (errors.ChannelPrivateError, errors.ChatForbiddenError, errors.MessageIdInvalidError) as e:
@@ -217,7 +275,7 @@ class TelethonSource:
             raise FileGone
         aligned = offset - offset % REQ
         raw = self.client.iter_download(m.media, offset=aligned, request_size=REQ)
-        async for chunk in drop_prefix(raw, offset - aligned):
+        async for chunk in _prefetch(drop_prefix(raw, offset - aligned), PREFETCH_CHUNKS, CHUNK_TIMEOUT):
             yield chunk
 
     # ---- eventos en vivo (se filtra por chats compartidos en live_sync) ----

@@ -81,6 +81,7 @@ class Table:
         self.widget = Gtk.ScrolledWindow(child=self.view, hexpand=True, vexpand=True)
         self._menu_for: Callable[[], list[tuple[str, Callable[[], None]]]] | None = None
         self._popover: Gtk.Popover | None = None
+        self._li_of: dict[Gtk.Widget, Gtk.ListItem] = {}
         self._first = True
 
     # ───── columnas ─────
@@ -137,6 +138,7 @@ class Table:
 
         def bind_live(f, li: Gtk.ListItem) -> None:
             bind(f, li)
+            self._li_of[li.get_child()] = li  # para saber qué fila hay bajo el ratón (ver `_row_at`)
             if (r := _row(li)) is not None:  # para poder repintar la celda en sitio (ver `refresh`)
                 r._live[id(li)] = (bind, f, li)
 
@@ -243,12 +245,29 @@ class Table:
     def set_menu(self, entries: Callable[[], list[tuple[str, Callable[[], None]]]]) -> None:
         self._menu_for = entries
         click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
+        click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)  # antes de que la fila se quede el clic
         click.connect("pressed", self._popup)
         self.view.add_controller(click)
+
+    def _row_at(self, x: float, y: float) -> int | None:
+        """Posición (en el modelo de selección) de la fila bajo (x, y), o None si no hay ninguna."""
+        w = self.view.pick(x, y, Gtk.PickFlags.DEFAULT)
+        while w is not None and w is not self.view:
+            li = self._li_of.get(w)
+            if li is not None and li.get_child() is w:
+                pos = li.get_position()
+                return pos if pos < self.selection.get_n_items() else None
+            w = w.get_parent()
+        return None
 
     def _popup(self, gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
         if self._menu_for is None:
             return
+        # el menú actúa sobre la selección: el clic derecho en una fila no seleccionada la selecciona (sola),
+        # como en cualquier explorador; sobre una fila ya seleccionada se respeta la selección múltiple
+        pos = self._row_at(x, y)
+        if pos is not None and not self.selection.is_selected(pos):
+            self.selection.select_item(pos, True)
         entries = self._menu_for()
         if not entries:
             return
