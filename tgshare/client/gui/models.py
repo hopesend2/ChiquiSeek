@@ -497,6 +497,19 @@ class ChatModel:
         c.add(f"[{self._stamp()}] {me or 'yo'}: {text}", ChatMsg("me", self._stamp(), me or "yo", text))
         return c
 
+    def load_history(self, rows: list[tuple[str, bool, str, str]]) -> None:
+        """Restaura los mensajes privados guardados (sin marcarlos como no leídos). Los de hoy llevan HH:MM;
+        los anteriores, «dd/mm HH:MM»."""
+        from datetime import datetime
+
+        today = datetime.now().astimezone().date()
+        for user, mine, ts, text in rows:
+            when = datetime.fromisoformat(ts).astimezone()
+            stamp = when.strftime("%H:%M") if when.date() == today else when.strftime("%d/%m %H:%M")
+            who = (self.me or "yo") if mine else user
+            c = self._get("pm", user)
+            c.add(f"[{stamp}] {who}: {text}", ChatMsg("me" if mine else "other", stamp, who, text))
+
     def on_users(self, room: str, users: list[str]) -> Conversation:
         c = self._get("room", room)
         c.users = sorted(users, key=str.casefold)

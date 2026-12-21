@@ -52,10 +52,11 @@ def _state_bind(box: Gtk.Box, row: TransferRow) -> None:
 
 
 class TransfersTab(Gtk.Box):
-    def __init__(self, window: Gtk.Window, ctx: GuiContext):
+    def __init__(self, window: Gtk.Window, ctx: GuiContext, browse_user=lambda _u: None, open_pm=lambda _u: None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8, margin_bottom=8,
                          margin_start=8, margin_end=8)
         self.window, self.ctx = window, ctx
+        self.browse_user, self.open_pm = browse_user, open_pm
         self.model = TransfersModel()
         self.objs: dict[tuple[str, int], Row] = {}
 
@@ -81,12 +82,21 @@ class TransfersTab(Gtk.Box):
         self.table.widget_col("Estado", _state_setup, _state_bind, width=240)
         self.table.text_col("Velocidad", 6, width=100, xalign=1.0)
         self.table.text_col("Red", 7, width=90)
-        self.table.set_menu(lambda: [("Pausar", lambda: self._act("pause", lambda r: r.can_pause)),
-                                     ("Reanudar", lambda: self._act("resume", lambda r: r.can_resume)),
-                                     ("Cancelar", lambda: self._act("cancel", lambda r: r.can_cancel)),
-                                     ("Abrir carpeta", self._open_folder)])
+        self.table.set_menu(self._menu)
         self.append(self.table.widget)
         ctx.on(TransferUpdate, self._on_update)
+
+    def _menu(self) -> list:
+        entries = [("Pausar", lambda: self._act("pause", lambda r: r.can_pause)),
+                   ("Reanudar", lambda: self._act("resume", lambda r: r.can_resume)),
+                   ("Cancelar", lambda: self._act("cancel", lambda r: r.can_cancel)),
+                   ("Abrir carpeta", self._open_folder)]
+        rows = self.table.selected()
+        if rows and rows[0].net == "slsk" and rows[0].peer:
+            user = rows[0].peer
+            entries += [(f"Ver archivos de {user}", lambda: self.browse_user(user)),
+                        (f"Mensaje privado a {user}", lambda: self.open_pm(user))]
+        return entries
 
     def _on_update(self, u: TransferUpdate) -> None:
         row, new = self.model.apply(u)

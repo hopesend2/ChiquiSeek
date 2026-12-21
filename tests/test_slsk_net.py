@@ -269,3 +269,22 @@ async def test_download_goes_into_source_folder(env):
     # sin carpeta utilizable (raíz compartida, unidad, ..) → directamente en la carpeta de descargas
     for p in ("@@Comunidad\\x.mp3", "C:\\x.mp3", "x.mp3", "@@a\\..\\x.mp3"):
         assert mgr.calculate_download_path(p)[0] == base
+
+
+async def test_queue_place_is_polled_for_remotely_queued_downloads(env):
+    net, seen, clients, *_ = env
+    await net.start("ana", "pw")
+    t = Transfer("bob", "@@x\\D\\f.mp3", TransferDirection.DOWNLOAD)
+    t.filesize = 100
+    clients[0].transfers.download.return_value = t
+    did = await net.download("bob", {"id": "@@x\\D\\f.mp3"})
+    t.state.VALUE = TransferState.QUEUED
+    t.remotely_queued = True
+
+    async def place(tr):
+        tr.place_in_queue = 7
+        return 7
+    clients[0].transfers.request_place_in_queue = AsyncMock(side_effect=place)
+    await net.refresh_queue_places()
+    last = [u for u in of(seen, TransferUpdate) if u.id == did][-1]
+    assert last.state == "queued_remote" and last.pos == 7

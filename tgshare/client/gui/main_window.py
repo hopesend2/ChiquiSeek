@@ -40,10 +40,11 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.stack = Adw.ViewStack()
         self.browse = BrowseTab(ctx, lambda: self.stack.set_visible_child_name("browse"))
-        self.chat = ChatTab(self, ctx, ctx_toast(ctx), lambda: self.stack.set_visible_child_name("chat"))
+        self.chat = ChatTab(self, ctx, ctx_toast(ctx), lambda: self.stack.set_visible_child_name("chat"),
+                         self.browse.open_user)
         self.search = SearchTab(self, ctx, self.browse.open_user, self.chat.open_pm)
         self.shared = SharedTab(self, ctx)
-        self.transfers = TransfersTab(self, ctx)
+        self.transfers = TransfersTab(self, ctx, self.browse.open_user, self.chat.open_pm)
         self.wishes = WishlistTab(ctx, ctx_toast(ctx))
         for name, title, icon, w in [("search", "Buscar", "system-search-symbolic", self.search),
                                      ("shared", "Compartidos", "folder-symbolic", self.shared),

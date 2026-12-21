@@ -271,3 +271,16 @@ def test_percent_text_decimal_and_upload_cancel():
     assert row.percent_text == "0,8 %" and row.can_cancel and not row.can_pause
     row, _ = m.apply(TransferUpdate("up", 7, "u", "f.m4a", 1000, 8, "failed", 0.0, None))
     assert not row.can_cancel
+
+
+def test_chat_history_restores_private_conversations():
+    import time
+
+    from tgshare.client.gui.models import ChatModel
+
+    m = ChatModel("yo", clock=lambda: time.struct_time((2026, 1, 1, 9, 5, 0, 0, 1, 0)))
+    m.load_history([("bob", False, "2020-01-02T10:30:00+00:00", "hola"),
+                    ("bob", True, "2020-01-02T10:31:00+00:00", "qué tal")])
+    c = m.convs["pm:bob"]
+    assert [(x.kind, x.user, x.text) for x in c.msgs] == [("other", "bob", "hola"), ("me", "yo", "qué tal")]
+    assert c.unread == 0 and "/" in c.msgs[0].stamp

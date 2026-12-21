@@ -335,6 +335,13 @@ class App:
     async def send_pm(self, user: str, text: str) -> None:
         await self._need_slsk().send_pm(user, text)
 
+    async def pm_history(self) -> list[tuple[str, bool, str, str]]:
+        """Mensajes privados guardados: (usuario, mío, fecha ISO, texto), del más antiguo al más nuevo."""
+        return [(r["user"], bool(r["mine"]), r["ts"], r["text"]) for r in await self.db.load_pms()]
+
+    async def forget_pms(self, user: str) -> None:
+        await self.db.delete_pms(user)
+
     async def join_room(self, room: str) -> None:
         await self._need_slsk().join_room(room)
 

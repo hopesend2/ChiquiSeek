@@ -19,13 +19,15 @@ from ..events import (  # noqa: E402
 )
 from .context import GuiContext  # noqa: E402
 from .models import ChatModel, ChatMsg, Conversation  # noqa: E402
+from .widgets import attach_user_menu  # noqa: E402
 
 
 class ChatTab(Gtk.Box):
     def __init__(self, window: Gtk.Window, ctx: GuiContext, notify: Callable[[str], None],
-                 show: Callable[[], None]):
+                 show: Callable[[], None], browse_user: Callable[[str], None] = lambda _u: None):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.window, self.ctx, self.notify, self.show = window, ctx, notify, show
+        self.browse_user = browse_user
         self.model = ChatModel(ctx.app.cfg.slsk_username)
 
         # barra lateral: conversaciones + entrar en sala + salas públicas
@@ -61,7 +63,7 @@ class ChatTab(Gtk.Box):
         self.title = Gtk.Label(label="Entra en una sala o abre un mensaje privado", xalign=0,
                                css_classes=["heading"])
         close = Gtk.Button(icon_name="window-close-symbolic", css_classes=["flat"])
-        close.set_tooltip_text("Cerrar conversación")
+        close.set_tooltip_text("Cerrar conversación (en un privado, borra su historial)")
         close.connect("clicked", lambda _b: self._close_current())
         head = Gtk.Box(spacing=6)
         self.title.set_hexpand(True)
@@ -91,9 +93,14 @@ class ChatTab(Gtk.Box):
         ctx.on(RoomUsersEvent, lambda e: self._changed(self.model.on_users(e.room, e.users)))
         ctx.on(RoomPresenceEvent,
                lambda e: self._changed(self.model.on_presence(e.room, e.user, e.joined)))
+        ctx.run(ctx.app.pm_history(), self._restore, lambda _e: None)  # el chat vuelve como se dejó
         ctx.on(PmReceived, self._on_pm)
         ctx.on(RoomListEvent, self._on_room_list)
         ctx.on(SlskStatus, self._on_status)
+
+    def _restore(self, rows) -> None:
+        self.model.load_history(rows)
+        self._rebuild()
 
     # ───── acciones ─────
     def open_pm(self, user: str) -> None:
@@ -136,6 +143,8 @@ class ChatTab(Gtk.Box):
             return
         if c.kind == "room":
             self.ctx.run(self.ctx.app.leave_room(c.name))
+        else:
+            self.ctx.run(self.ctx.app.forget_pms(c.name))  # cerrar un privado borra su historial guardado
         self.model.close(key)
         self._rebuild()
 
@@ -212,7 +221,10 @@ class ChatTab(Gtk.Box):
             self.users.remove(child)
             child = nxt
         for u in (cur.users if cur and cur.kind == "room" else []):
-            self.users.append(Gtk.Label(label=u, xalign=0, margin_start=6, margin_top=2, margin_bottom=2))
+            lbl = Gtk.Label(label=u, xalign=0, margin_start=6, margin_top=2, margin_bottom=2)
+            if u != self.model.me:
+                attach_user_menu(lbl, u, self.browse_user, self.open_pm)
+            self.users.append(lbl)
 
     def _render(self, cur: Conversation | None) -> None:
         child = self.msgs.get_first_child()
@@ -225,8 +237,7 @@ class ChatTab(Gtk.Box):
         adj = self.scroll.get_vadjustment()
         GLib.idle_add(lambda: (adj.set_value(adj.get_upper()), False)[1])
 
-    @staticmethod
-    def _bubble(m: ChatMsg) -> Gtk.Widget:
+    def _bubble(self, m: ChatMsg) -> Gtk.Widget:
         if m.kind == "system":
             return Gtk.Label(label=m.text, halign=Gtk.Align.CENTER, wrap=True, css_classes=["chat-system"])
         mine = m.kind == "me"
@@ -237,7 +248,10 @@ class ChatTab(Gtk.Box):
         head.append(Gtk.Box(css_classes=["avatar"], width_request=22, height_request=22, hexpand=False,
                             halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER))
         head.get_first_child().append(Gtk.Label(label=(m.user[:1] or "?").upper(), halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER, hexpand=True))
-        head.append(Gtk.Label(label=m.user, css_classes=["heading"]))
+        name = Gtk.Label(label=m.user, css_classes=["heading"])
+        if not mine:
+            attach_user_menu(name, m.user, self.browse_user, self.open_pm)
+        head.append(name)
         head.append(Gtk.Label(label=m.stamp, css_classes=["caption"]))
         box.append(head)
         box.append(Gtk.Label(label=m.text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True,

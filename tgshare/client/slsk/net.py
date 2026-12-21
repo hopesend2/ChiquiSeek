@@ -5,6 +5,7 @@ sus eventos a los del `EventBus` de tgshare (con `net="slsk"`). No guarda la con
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import socket
 from collections.abc import Callable
@@ -48,6 +49,7 @@ log = logging.getLogger(__name__)
 
 NET = mapping.NET
 SLSK_ID_BASE = 1_000_000_000
+QUEUE_POLL_SECS = 30  # cada cuánto se pregunta a los pares nuestro puesto en su cola
 
 
 class LoginRejected(Exception):
@@ -103,6 +105,7 @@ class SlskNet:
         self._by_n: dict[int, Transfer] = {}
         self._n_of: dict[int, int] = {}  # id(Transfer) -> n
         self._next = 0
+        self._queue_task: asyncio.Task | None = None
 
     # ───────────── ciclo de vida ─────────────
     def build_settings(self, username: str, password: str) -> Settings:
@@ -147,6 +150,7 @@ class SlskNet:
             await self._abort_start()
             raise
         self.user = username
+        self._queue_task = asyncio.create_task(self._poll_queue_places())
 
     async def _abort_start(self) -> None:
         client, self.client = self.client, None
@@ -157,6 +161,9 @@ class SlskNet:
                 log.exception("error al cerrar el cliente de Soulseek tras un fallo")
 
     async def stop(self) -> None:
+        task, self._queue_task = self._queue_task, None
+        if task is not None:
+            task.cancel()
         client, self.client = self.client, None
         if client is not None:
             await client.stop()
@@ -164,6 +171,28 @@ class SlskNet:
         self._by_n.clear()
         self._n_of.clear()
         self.bus.emit(SlskStatus(False, None, "desconectado"))
+
+    async def _poll_queue_places(self) -> None:
+        """Pregunta periódicamente el puesto en la cola remota de cada descarga en espera."""
+        while True:
+            await asyncio.sleep(QUEUE_POLL_SECS)
+            await self.refresh_queue_places()
+
+    async def refresh_queue_places(self) -> None:
+        client = self.client
+        if client is None:
+            return
+        for t in list(self._by_n.values()):
+            if (t.direction != TransferDirection.DOWNLOAD or not t.remotely_queued
+                    or t.state.VALUE != TransferState.QUEUED):
+                continue
+            try:
+                place = await client.transfers.request_place_in_queue(t)
+            except Exception as e:  # par desconectado o sin respuesta: se reintenta en el próximo ciclo
+                log.debug("sin puesto en cola de %s: %r", t.remote_path, e)
+                continue
+            if place is not None:
+                self._emit_transfer(t)
 
     @property
     def connected(self) -> bool:
@@ -252,6 +281,7 @@ class SlskNet:
 
     # chat
     async def _on_pm(self, e) -> None:
+        await self._log_pm(e.message.user.name, False, e.message.message)
         self.bus.emit(PmReceived(e.message.user.name, e.message.message, net=NET))
 
     async def _on_room_message(self, e) -> None:
@@ -322,6 +352,13 @@ class SlskNet:
 
     async def send_pm(self, user: str, text: str) -> None:
         await self.client.execute(PrivateMessageCommand(user, text))
+        await self._log_pm(user, True, text)
+
+    async def _log_pm(self, user: str, mine: bool, text: str) -> None:
+        try:
+            await self.db.add_pm(user, mine, text)
+        except Exception:  # el historial es un extra: no debe romper el chat
+            log.exception("no se pudo guardar el mensaje privado")
 
     async def join_room(self, room: str) -> None:
         await self.client.execute(JoinRoomCommand(room))

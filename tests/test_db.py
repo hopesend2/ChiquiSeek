@@ -98,3 +98,17 @@ async def test_newer_schema_rejected(tmp_path):
     await d.close()
     with pytest.raises(RuntimeError):
         await Database.open(tmp_path / "t.db")
+
+
+async def test_pm_log_keeps_last_messages_per_user(tmp_path):
+    from tgshare.client.db import Database
+
+    db = await Database.open(tmp_path / "p.db")
+    for i in range(5):
+        await db.add_pm("Bob", i % 2 == 0, f"m{i}")
+    await db.add_pm("ana", False, "x")
+    rows = await db.load_pms(per_user=3)
+    assert [r["text"] for r in rows if r["user"] == "Bob"] == ["m2", "m3", "m4"]
+    await db.delete_pms("bob")  # sin distinguir mayúsculas
+    assert [r["user"] for r in await db.load_pms()] == ["ana"]
+    await db.close()

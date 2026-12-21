@@ -14,7 +14,7 @@ from ..common.names import safe_dirname
 from .search_query import build_fts_query
 from .telegram.source import KINDS, TgChat, TgFile
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DEFAULT_TYPES = "document,audio,video"
 LOCAL_BASE = -(2**50)  # ids de «chat» de las carpetas locales: lejos de los de Telegram
 
@@ -120,8 +120,20 @@ DROP TABLE IF EXISTS downloads;
 DROP TABLE IF EXISTS peer_keys;
 """
 
+# Historial de mensajes privados de Soulseek: la conversación sobrevive a reiniciar la sesión.
+SCHEMA_V5 = """
+CREATE TABLE pm_log(
+  id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  user TEXT NOT NULL COLLATE NOCASE,
+  mine INTEGER NOT NULL,
+  ts   TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX pm_log_user ON pm_log(user, id);
+"""
+
 # Migraciones: MIGRATIONS[n] lleva de la versión n-1 a la n. La versión 1 es el esquema inicial.
-MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4}
+MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4, 5: SCHEMA_V5}
 
 
 def _now() -> str:
@@ -547,6 +559,23 @@ class Database:
     async def touch_wish(self, wish_id: int) -> None:
         async with self.transaction():
             await self.conn.execute("UPDATE wishes SET last_run=? WHERE id=?", (_now(), wish_id))
+
+    # ---------- mensajes privados ----------
+    async def add_pm(self, user: str, mine: bool, text: str) -> None:
+        async with self.transaction():
+            await self.conn.execute("INSERT INTO pm_log(user, mine, ts, text) VALUES(?,?,?,?)",
+                                    (user, int(mine), _now(), text))
+
+    async def load_pms(self, per_user: int = 200) -> list[aiosqlite.Row]:
+        """Los últimos `per_user` mensajes de cada usuario, de más antiguo a más nuevo (ordenados por id)."""
+        return list(await (await self.conn.execute(
+            "SELECT user, mine, ts, text FROM ("
+            " SELECT id, user, mine, ts, text, ROW_NUMBER() OVER (PARTITION BY user ORDER BY id DESC) AS n"
+            " FROM pm_log) WHERE n <= ? ORDER BY id", (per_user,))).fetchall())
+
+    async def delete_pms(self, user: str) -> None:
+        async with self.transaction():
+            await self.conn.execute("DELETE FROM pm_log WHERE user=?", (user,))
 
     # ---------- usuarios ignorados ----------
     async def list_ignored(self) -> set[str]:

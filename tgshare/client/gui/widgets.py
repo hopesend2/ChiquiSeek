@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GObject, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 
 class Row(GObject.Object):
@@ -285,6 +285,36 @@ class Table:
         rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
         self._popover.set_pointing_to(rect)
         self._popover.popup()
+
+
+def popup_menu(parent: Gtk.Widget, entries: list[tuple[str, Callable[[], None]]],
+               x: float | None = None, y: float | None = None) -> None:
+    """Menú emergente con botones planos junto a `parent` (en (x, y) o, sin ellas, en todo el widget)."""
+    pop = Gtk.Popover(has_arrow=False)
+    pop.set_parent(parent)
+    pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    for label, fn in entries:
+        btn = Gtk.Button(label=label, halign=Gtk.Align.FILL, css_classes=["flat"])
+        btn.connect("clicked", lambda _b, f=fn: (pop.popdown(), f()))
+        box.append(btn)
+    pop.set_child(box)
+    if x is not None and y is not None:
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        pop.set_pointing_to(rect)
+    pop.popup()
+
+
+def attach_user_menu(widget: Gtk.Widget, user: str, browse: Callable[[str], None],
+                     pm: Callable[[str], None]) -> None:
+    """Clic sobre el nombre de un usuario: ofrece ver sus archivos o enviarle un mensaje privado."""
+    click = Gtk.GestureClick(button=0)  # cualquier botón
+    click.connect("pressed", lambda g, _n, x, y: popup_menu(
+        widget, [(f"Ver archivos de {user}", lambda: browse(user)),
+                 (f"Mensaje privado a {user}", lambda: pm(user))], x, y))
+    widget.add_controller(click)
+    widget.set_cursor_from_name("pointer")
 
 
 def _data(item: Any) -> Any:
