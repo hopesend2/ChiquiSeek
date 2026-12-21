@@ -135,3 +135,18 @@ async def test_alias_is_clean_and_unique(tmp_path):
     used: set[str] = set()
     assert [clean_alias("Rock", used), clean_alias("rock", used), clean_alias("", used)] == [
         "Rock", "rock (2)", "compartido"]
+
+
+async def test_missing_path_is_a_constant_time_miss(env, monkeypatch):
+    """Un par que pide miles de rutas inexistentes no puede disparar un recorrido lineal por todo el índice."""
+    from aioslsk.shares.model import SharedDirectory
+
+    mgr = env[2]
+    hits = [i for d in mgr._shared_directories for i in d.items]
+    assert hits and all(mgr.get_shared_item_cache(i.get_remote_path()) is i for i in hits)
+
+    def scan(*_a, **_k):
+        raise AssertionError("recorrido lineal")
+    monkeypatch.setattr(SharedDirectory, "get_item_by_remote_path", scan)
+    with pytest.raises(FileNotFoundError):
+        mgr.get_shared_item_cache("@@comunidad condemor\\audio\\no existe.mp3", "TorMal")

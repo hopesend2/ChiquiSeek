@@ -288,3 +288,39 @@ async def test_queue_place_is_polled_for_remotely_queued_downloads(env):
     await net.refresh_queue_places()
     last = [u for u in of(seen, TransferUpdate) if u.id == did][-1]
     assert last.state == "queued_remote" and last.pos == 7
+
+
+async def test_network_skips_finished_expected_responses():
+    import asyncio
+
+    from tgshare.client.slsk.net import TgNetwork
+
+    net = TgNetwork.__new__(TgNetwork)
+    net._MESSAGE_MAP = {}
+    net._event_bus = NS(emit=AsyncMock())
+    loop = asyncio.get_running_loop()
+    dead, alive = loop.create_future(), loop.create_future()
+    dead.cancel()  # waiter vencido por timeout
+    mk = lambda f: NS(done=f.done, matches=lambda *_: True, set_result=f.set_result)  # noqa: E731
+    net._expected_response_futures = [mk(dead), mk(alive)]
+    await net.on_message_received("msg", "conn")
+    assert alive.result() == ("conn", "msg")
+
+
+async def test_stalled_download_is_cut_and_becomes_incomplete(env):
+    net, seen, clients, *_ = env
+    await net.start("ana", "pw")
+    t = Transfer("athena74", "m\\f.mp3", TransferDirection.DOWNLOAD)
+    t.filesize, t.bytes_transfered = 100, 40
+    t.state.VALUE = TransferState.DOWNLOADING
+    t.state.incomplete = AsyncMock()
+    clients[0].transfers.get_downloading = lambda: [t]
+    await net.sweep_stalled_downloads(now=1000.0)
+    await net.sweep_stalled_downloads(now=1100.0)        # 100 s sin datos: aún no
+    t.state.incomplete.assert_not_awaited()
+    t.bytes_transfered = 50                               # llegan datos: se reinicia la cuenta
+    await net.sweep_stalled_downloads(now=1200.0)
+    await net.sweep_stalled_downloads(now=1340.0)        # 140 s desde el último avance
+    t.state.incomplete.assert_not_awaited()
+    await net.sweep_stalled_downloads(now=1360.0)        # ≥150 s sin un byte
+    t.state.incomplete.assert_awaited_once()

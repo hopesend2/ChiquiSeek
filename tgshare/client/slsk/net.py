@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -22,6 +23,7 @@ from aioslsk.commands import (
     RoomMessageCommand,
 )
 from aioslsk.exceptions import AuthenticationError
+from aioslsk.network.network import Network
 from aioslsk.settings import Settings
 from aioslsk.transfer.cache import TransferShelveCache
 from aioslsk.transfer.model import Transfer, TransferDirection
@@ -49,6 +51,7 @@ log = logging.getLogger(__name__)
 
 NET = mapping.NET
 SLSK_ID_BASE = 1_000_000_000
+DOWNLOAD_STALL_SECS = 150  # descarga «en curso» sin recibir ni un byte durante tanto → se corta (reanudable)
 QUEUE_POLL_SECS = 30  # cada cuánto se pregunta a los pares nuestro puesto en su cola
 
 
@@ -71,12 +74,30 @@ def split_server(spec: str) -> tuple[str, int]:
     return (host, int(port)) if host and port.isdigit() else (spec, 2416)
 
 
+class TgNetwork(Network):
+    """`Network` que no completa respuestas esperadas que ya terminaron.
+
+    En aioslsk, si un waiter ya estaba cancelado (timeout) o resuelto, `set_result` lanza `InvalidStateError`,
+    se aborta el bucle y el resto de waiters de esa respuesta se queda sin completar (conexiones que «fallan»)."""
+
+    async def on_message_received(self, message, connection):
+        if message.__class__ in self._MESSAGE_MAP:
+            await self._MESSAGE_MAP[message.__class__](message, connection)
+        await self._event_bus.emit(E.MessageReceivedEvent(message, connection))
+        for expected in list(self._expected_response_futures):
+            if not expected.done() and expected.matches(connection, message):
+                expected.set_result((connection, message))
+
+
 class TgSoulSeekClient(SoulSeekClient):
     """`SoulSeekClient` con los gestores de tgshare (compartidos desde la BD, subidas desde Telegram)."""
 
     def __init__(self, settings: Settings, *, net: SlskNet, transfer_cache):
         self._tg = net  # los create_* se llaman desde el constructor base
         super().__init__(settings, transfer_cache=transfer_cache)
+
+    def create_network(self):
+        return TgNetwork(self.settings, self.events)
 
     def create_shares_manager(self, cache, executor_factory=None):
         n = self._tg
@@ -106,6 +127,7 @@ class SlskNet:
         self._n_of: dict[int, int] = {}  # id(Transfer) -> n
         self._next = 0
         self._queue_task: asyncio.Task | None = None
+        self._dl_seen: dict[int, tuple[int, float]] = {}  # id(Transfer) -> (bytes, desde cuándo)
 
     # ───────────── ciclo de vida ─────────────
     def build_settings(self, username: str, password: str) -> Settings:
@@ -176,7 +198,38 @@ class SlskNet:
         """Pregunta periódicamente el puesto en la cola remota de cada descarga en espera."""
         while True:
             await asyncio.sleep(QUEUE_POLL_SECS)
-            await self.refresh_queue_places()
+            for job in (self.refresh_queue_places, self.sweep_stalled_downloads):
+                try:
+                    await job()
+                except Exception:
+                    log.exception("fallo en el sondeo de transferencias")
+
+    async def sweep_stalled_downloads(self, now: float | None = None) -> None:
+        """Corta las descargas que figuran «transfiriendo» pero no reciben datos (par callado con el socket
+        abierto): pasan a incompleta y se pueden reanudar. aioslsk tiene un timeout de lectura, pero en la
+        práctica una descarga puede quedarse así indefinidamente."""
+        client = self.client
+        if client is None:
+            return
+        now = time.monotonic() if now is None else now
+        seen: dict[int, tuple[int, float]] = {}
+        stalled = []
+        for t in list(client.transfers.get_downloading()):
+            if t.state.VALUE != TransferState.DOWNLOADING:
+                continue
+            old = self._dl_seen.get(id(t))
+            seen[id(t)] = old if old is not None and old[0] == t.bytes_transfered else (t.bytes_transfered, now)
+            if now - seen[id(t)][1] >= DOWNLOAD_STALL_SECS:
+                stalled.append(t)
+        self._dl_seen = seen
+        for t in stalled:
+            log.warning("descarga atascada sin datos, se corta | usuario=%s remoto=%r recibido=%s",
+                        t.username, t.remote_path, t.bytes_transfered)
+            self._dl_seen.pop(id(t), None)
+            for task in t.cancel_tasks():
+                task.cancel()
+            await t.state.incomplete()
+            self._emit_transfer(t)
 
     async def refresh_queue_places(self) -> None:
         client = self.client
