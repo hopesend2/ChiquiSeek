@@ -321,6 +321,7 @@ async def cmd_fetch(paths: Paths, cfg: Config, factory: SourceFactory, file_id: 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="tgshare", description="Comparte archivos de tus chats de Telegram.")
     p.add_argument("--data-dir", type=Path, help="directorio de datos (permite varias instancias)")
+    p.add_argument("--debug", action="store_true", help="registro detallado en los logs")
     sub = p.add_subparsers(dest="cmd", required=True)
     p_login = sub.add_parser("tg-login", help="iniciar sesión en Telegram (por defecto con un código QR)")
     p_login.add_argument("--phone", action="store_true", help="usar teléfono y código en lugar del QR")
@@ -356,7 +357,7 @@ def main(
     if setup_log:
         import logging
 
-        setup_logging(paths.logs, level=logging.WARNING)
+        setup_logging(paths.logs, level=logging.DEBUG if args.debug else logging.WARNING)
     cfg = load_config(paths)
     factory = source_factory or default_source_factory
     try:

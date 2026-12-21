@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -23,7 +25,17 @@ MISSING_GTK = """No se encontró GTK4 + libadwaita para Python (PyGObject).
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="tgshare-gui", description="ChiquiSeek: comparte los archivos de tus chats.")
     p.add_argument("--data-dir", type=Path, help="directorio de datos (permite varias instancias)")
+    p.add_argument("--debug", action="store_true",
+                   help="registro detallado (logs por área y trazado de métodos); también TGSHARE_DEBUG=1")
     return p.parse_args(argv)
+
+
+def app_id_for(data_dir: Path | None) -> str:
+    """Id de GApplication: uno por carpeta de datos, estable entre ejecuciones (`hash()` no lo es)."""
+    if data_dir is None:
+        return "io.github.tgshare"
+    digest = hashlib.sha1(str(Path(data_dir).resolve()).encode("utf-8")).hexdigest()[:8]
+    return f"io.github.tgshare.i{digest}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -48,12 +60,14 @@ def main(argv: list[str] | None = None) -> int:
 
     paths = Paths(args.data_dir)
     paths.ensure()
-    # DEBUG: la app se está depurando. Los secretos se ocultan (SecretFilter) y las bibliotecas de red no bajan de INFO.
-    setup_logging(paths.logs, level=logging.DEBUG, console=sys.stderr is not None and not getattr(sys, "frozen", False))
+    debug = args.debug or os.environ.get("TGSHARE_DEBUG") == "1"
+    # Los secretos se ocultan (SecretFilter) y las bibliotecas de red no bajan de INFO, incluso en DEBUG.
+    setup_logging(paths.logs, level=logging.DEBUG if debug else logging.INFO,
+                  console=sys.stderr is not None and not getattr(sys, "frozen", False))
     log = logging.getLogger("tgshare.gui")
     from .. import trace
     trace.install_excepthooks()
-    n_traced = trace.trace_package("tgshare.client")
+    n_traced = trace.trace_package("tgshare.client") if debug else 0  # el trazado solo bajo demanda
     log.info("=== ChiquiSeek GUI arrancando · python %s · frozen=%s · exe=%s", sys.version.split()[0],
              getattr(sys, "frozen", False), sys.executable)
     log.info("argv=%s · datos=%s · logs=%s · métodos trazados=%d", sys.argv, paths.data_dir, paths.logs, n_traced)
@@ -72,8 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     bridge.run_sync(core.start())
     ctx = GuiContext(core, bridge)
 
-    gtk_app = Adw.Application(application_id="io.github.tgshare" + (f".i{abs(hash(str(paths.data_dir))) % 10**6}"
-                                                                    if args.data_dir else ""))
+    gtk_app = Adw.Application(application_id=app_id_for(args.data_dir))
     state: dict = {"tray": None, "win": None, "quitting": False}
 
     def quit_() -> None:

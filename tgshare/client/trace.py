@@ -23,12 +23,18 @@ _MARK = "_tgshare_traced"
 
 # Módulos con llamadas por celda/fila o por fotograma: trazarlos inundaría el log.
 _SKIP_MODULES = {"tgshare.client.gui.models", "tgshare.client.gui.widgets", "tgshare.client.gui.style",
-                 "tgshare.client.gui.icon_data", "tgshare.client.trace", "tgshare.client.logs"}
-_SKIP_NAMES = {"filter", "redact", "add", "_insert", "_drain", "_count", "query", "sorted_children", "_on_result",
-               "_on_results", "_on_wish_results", "emit"}
+                 "tgshare.client.gui.icon_data", "tgshare.client.trace", "tgshare.client.logs",
+                 "tgshare.client.transfers.cache"}
+_SKIP_NAMES = {"filter", "redact", "add", "_insert", "_drain", "_count", "query", "sorted_children",
+               "_on_result", "_on_results", "_on_wish_results", "emit",
+               # por trozo de archivo o con contenido privado (mensajes, chats)
+               "read", "write", "aclose", "pm_history", "load_pms", "_log_pm", "_emit_transfer",
+               "_on_progress", "_id_of", "_count_bytes", "used_now"}
 
 
 def _short(v: Any) -> str:
+    if isinstance(v, (bytes, bytearray, memoryview)):  # contenido de archivos: nunca al log, solo su tamaño
+        return f"<{type(v).__name__} len={len(v)}>"
     try:
         s = repr(v)
     except Exception:  # noqa: BLE001
@@ -77,7 +83,8 @@ def _wrap(fn, logger: logging.Logger, qual: str):
                 logger.warning("✗ %s falló tras %.0f ms: %s: %s", qual, (time.perf_counter() - t0) * 1000,
                                type(e).__name__, _short(e))
                 raise
-            logger.debug("← %s ok (%.0f ms) → %s", qual, (time.perf_counter() - t0) * 1000, _short(res))
+            # sin el valor devuelto: puede ser contenido de archivos o mensajes privados
+            logger.debug("← %s ok (%.0f ms)", qual, (time.perf_counter() - t0) * 1000)
             return res
         setattr(awrapper, _MARK, True)
         return awrapper
