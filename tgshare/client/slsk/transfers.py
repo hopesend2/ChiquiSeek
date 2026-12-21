@@ -24,6 +24,7 @@ from aioslsk.protocol.messages import PeerUploadFailed
 from aioslsk.transfer.manager import TransferManager
 from aioslsk.transfer.model import FailReason, Transfer
 
+from ...common.tasks import spawn
 from ..events import DailyLimitReached, EventBus
 from ..telegram.source import FileGone, FloodWait, TelegramUnavailable
 from ..transfers.streamer import Streamer
@@ -151,7 +152,7 @@ class TgTransferManager(TransferManager):
                 fresh.pop(id(t))
                 for task in t.cancel_tasks():
                     task.cancel()
-                asyncio.ensure_future(t.state.fail())
+                spawn(t.state.fail(), name="fallo de subida atascada")
 
     def _tg_over_limit(self) -> Callable[[], bool]:
         """True solo si el último trozo salió de Telegram (no de la caché) y ya se pasó del límite."""

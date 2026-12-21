@@ -22,6 +22,7 @@ from aioslsk.shares.model import SharedDirectory, SharedItem
 from aioslsk.utils import split_remote_path
 
 from ...common.names import safe_dirname, safe_filename
+from ...common.tasks import spawn
 from ..events import EventBus, SharesChanged
 from ..shares.tree import ShareTree
 
@@ -151,9 +152,7 @@ class DbSharesManager(SharesManager):
 
     def _fire_rebuild(self) -> None:
         self._timer = None
-        task = asyncio.ensure_future(self.rebuild())
-        task.add_done_callback(lambda t: t.cancelled() or t.exception() is None
-                               or log.error("fallo al reconstruir los compartidos", exc_info=t.exception()))
+        spawn(self.rebuild(), name="reconstruir compartidos")
 
     async def stop(self):
         if self._timer is not None:

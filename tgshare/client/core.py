@@ -13,6 +13,7 @@ from contextlib import aclosing
 from pathlib import Path
 from typing import Any
 
+from ..common.tasks import spawn
 from .config import Config, Paths, save_config
 from .db import Database
 from .events import EventBus, SearchResults, SharesChanged, TelegramStatus, WishHit
@@ -76,9 +77,7 @@ class App:
         await self.connect_telegram()
 
     def _spawn(self, coro) -> None:
-        t = asyncio.ensure_future(coro)
-        self._tasks.add(t)
-        t.add_done_callback(self._tasks.discard)
+        spawn(coro, owner=self._tasks)
 
     async def stop(self) -> None:
         for t in list(self._tasks):
@@ -139,9 +138,7 @@ class App:
                 delay = min(delay * 2, top)
                 await self.connect_telegram()
 
-        self._retry_task = asyncio.ensure_future(loop())
-        self._tasks.add(self._retry_task)
-        self._retry_task.add_done_callback(self._tasks.discard)
+        self._retry_task = spawn(loop(), name="reintento de Telegram", owner=self._tasks)
 
     async def send_code(self, phone: str) -> None:
         await self.source.send_code(phone)
@@ -298,9 +295,7 @@ class App:
                     log.exception("al ejecutar la lista de deseos")
                 await asyncio.sleep(max(5, self.cfg.wish_interval_min) * 60)
 
-        self._wish_task = asyncio.ensure_future(loop())
-        self._tasks.add(self._wish_task)
-        self._wish_task.add_done_callback(self._tasks.discard)
+        self._wish_task = spawn(loop(), name="lista de deseos", owner=self._tasks)
 
     def _on_wish_results(self, r: SearchResults) -> None:
         wish_id = self._wish_toks.get(r.tok)

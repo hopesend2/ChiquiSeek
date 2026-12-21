@@ -27,7 +27,7 @@ Prompt sugerido para cada sesión:
 | [x] | T01 | P0 | Logging DEBUG y trazado solo bajo demanda | — |
 | [x] | T02 | P0 | El trazado no registra bytes ni valores devueltos | — |
 | [x] | T03 | P0 | `application_id` estable con `--data-dir` | — |
-| [ ] | T04 | P0 | Helper `spawn()`: tareas con referencia y errores registrados | — |
+| [x] | T04 | P0 | Helper `spawn()`: tareas con referencia y errores registrados | — |
 | [ ] | T05 | P0 | `SlskNet.stop()` espera a la tarea de sondeo | — |
 | [ ] | T06 | P0 | FloodWait y FileReferenceExpired durante el streaming | — |
 | [ ] | T07 | P0 | Red de seguridad en `TgTransferManager._upload_file` | — |

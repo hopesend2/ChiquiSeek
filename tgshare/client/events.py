@@ -8,6 +8,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from ..common.tasks import spawn
+
 log = logging.getLogger(__name__)
 
 
@@ -158,8 +160,6 @@ class EventBus:
             try:
                 res = cb(event)
                 if inspect.isawaitable(res):
-                    task = asyncio.ensure_future(res)
-                    self._tasks.add(task)
-                    task.add_done_callback(self._tasks.discard)
+                    spawn(res, name=f"evento {type(event).__name__}", owner=self._tasks)
             except Exception:
                 log.exception("fallo en un suscriptor de %s", type(event).__name__)
