@@ -15,8 +15,6 @@ from typing import Any
 
 from aioslsk.events import ScanCompleteEvent
 from aioslsk.naming import chain_strategies
-from aioslsk.protocol.primitives import Attribute, FileData
-from aioslsk.shares import utils as _slsk_utils
 from aioslsk.shares.manager import SharesManager
 from aioslsk.shares.model import SharedDirectory, SharedItem
 from aioslsk.utils import split_remote_path
@@ -58,27 +56,6 @@ def is_tg_path(path: str) -> bool:
 
 def file_id_from_tg_path(path: str) -> int:
     return int(path[len(TG_SCHEME):])
-
-
-# aioslsk calcula el tamaño de cada resultado con os.path.getsize(<ruta>) y descarta el item si falla
-# (ocurriría con todos los de Telegram, que no existen en disco). Se sustituye por una versión que usa el
-# tamaño de la BD para ellos y delega en la original para el resto. Es idempotente.
-_original_convert = _slsk_utils.convert_item_to_file_data
-
-
-def _convert_item_to_file_data(shared_item: SharedItem, use_full_path: bool = True) -> FileData:
-    if not isinstance(shared_item, TgSharedItem):
-        return _original_convert(shared_item, use_full_path=use_full_path)
-    return FileData(
-        unknown=1,
-        filename=shared_item.get_remote_path() if use_full_path else shared_item.filename,
-        filesize=shared_item.size,
-        extension=os.path.splitext(shared_item.filename)[-1][1:],
-        attributes=[Attribute(*a) for a in shared_item.attributes or []],
-    )
-
-
-_slsk_utils.convert_item_to_file_data = _convert_item_to_file_data
 
 
 def clean_alias(name: str, used: set[str]) -> str:

@@ -42,7 +42,7 @@ Prompt sugerido para cada sesión:
 | [x] | T16 | P1 | GUI: agrupar los `TransferUpdate` en el puente | — |
 | [x] | T17 | P2 | Limpieza de `App` y `UploadManager` | T04 |
 | [x] | T18 | P2 | `db.add_folder` sin carrera | — |
-| [ ] | T19 | P2 | Concentrar los parches de aioslsk en `slsk/_compat.py` | T07 |
+| [x] | T19 | P2 | Concentrar los parches de aioslsk en `slsk/_compat.py` | T07 |
 | [ ] | T20 | P2 | Higiene del repositorio | — |
 | [ ] | T21 | P2 | Documentación: separar `PLAN.md` | — |
 | [ ] | T22 | P3 | Un solo flujo de Telegram por archivo (lector compartido) | T15 |
@@ -665,3 +665,5 @@ except Exception:  # red de seguridad: nunca dejar el slot ocupado
 ## Notas del agente
 
 <!-- Apunta aquí, por ficha, lo que encuentres fuera de alcance o las decisiones que hayas tenido que tomar. -->
+
+**T19.** Propuestas para aioslsk (upstream), pendientes de enviar: (1) que `convert_item_to_file_data` no descarte items cuyo tamaño no se puede leer con `os.path.getsize` o que admita un proveedor de tamaño; (2) que `Network.on_message_received` compruebe `expected.done()` antes de `set_result`; (3) que `TransferManager._upload_file` permita inyectar el origen de datos (hoy hay que copiar el método entero).

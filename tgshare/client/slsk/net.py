@@ -43,7 +43,7 @@ from ..events import (
     TransferUpdate,
 )
 from ..shares.tree import ShareTree
-from . import mapping
+from . import _compat, mapping
 from .shares import DbSharesManager
 from .transfers import TgTransferManager
 
@@ -94,6 +94,7 @@ class TgSoulSeekClient(SoulSeekClient):
     """`SoulSeekClient` con los gestores de tgshare (compartidos desde la BD, subidas desde Telegram)."""
 
     def __init__(self, settings: Settings, *, net: SlskNet, transfer_cache):
+        _compat.install()  # parches globales de aioslsk (idempotente)
         self._tg = net  # los create_* se llaman desde el constructor base
         super().__init__(settings, transfer_cache=transfer_cache)
 

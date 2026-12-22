@@ -13,6 +13,7 @@ from tgshare.client.db import Database
 from tgshare.client.events import EventBus, SharesChanged
 from tgshare.client.shares.local_indexer import LocalIndexer
 from tgshare.client.shares.tree import ShareTree
+from tgshare.client.slsk import _compat
 from tgshare.client.slsk.shares import DbSharesManager, TgSharedItem
 from tgshare.client.telegram.fake_source import make_file
 from tgshare.client.telegram.source import TgChat
@@ -23,6 +24,7 @@ ALL = ["document", "audio", "video", "photo"]
 
 @pytest.fixture
 async def env(tmp_path):
+    _compat.install()
     db = await Database.open(tmp_path / "t.db")
     await db.upsert_chats([CH])
     await db.set_shared(CH.chat_id, True, types=["document", "audio"])
