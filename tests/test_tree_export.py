@@ -48,7 +48,7 @@ async def test_paths_and_duplicates(db):
     ]
     first = items[0]
     assert first == {"id": first["id"], "path": paths[0], "size": 100, "kind": "audio", "dur": 221,
-                     "key": "tg-d1"}
+                     "key": "tg-d1", "local": None, "mtime": None}
 
 
 async def test_new_file_does_not_rename_existing(db):

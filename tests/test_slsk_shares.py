@@ -150,3 +150,23 @@ async def test_missing_path_is_a_constant_time_miss(env, monkeypatch):
     monkeypatch.setattr(SharedDirectory, "get_item_by_remote_path", scan)
     with pytest.raises(FileNotFoundError):
         mgr.get_shared_item_cache("@@comunidad condemor\\audio\\no existe.mp3", "TorMal")
+
+
+async def test_rebuild_queries_the_db_once(env):
+    db, _bus, mgr, _cid = env
+    mgr.tree.invalidate()
+    calls = 0
+    original = db.shared_files
+
+    async def spy():
+        nonlocal calls
+        calls += 1
+        return await original()
+
+    db.shared_files = spy
+    try:
+        await mgr.rebuild()
+    finally:
+        del db.shared_files
+    assert calls == 1
+    assert len(mgr._by_remote) == 3  # 2 de Telegram visibles + 1 local

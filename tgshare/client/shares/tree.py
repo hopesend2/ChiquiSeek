@@ -16,8 +16,11 @@ TYPE_FOLDERS = {"document": "Documentos", "audio": "Audio", "video": "Vídeo", "
 
 
 def make_item(row: Any, path: str) -> dict[str, Any]:
+    keys = row.keys() if hasattr(row, "keys") else ()
     return {"id": row["id"], "path": path, "size": row["size"], "kind": row["kind"],
-            "dur": row["duration"], "key": row["key"]}
+            "dur": row["duration"], "key": row["key"],
+            "local": row["path"] if "path" in keys else None,  # ruta en disco (carpetas locales)
+            "mtime": row["mtime"] if "mtime" in keys else None}
 
 
 def row_path(row: Any) -> str:

@@ -29,7 +29,7 @@ from ..shares.tree import ShareTree
 log = logging.getLogger(__name__)
 
 TG_SCHEME = "tg://"
-REBUILD_DELAY = 2.0  # segundos: agrupa las ráfagas de SharesChanged del indexado
+REBUILD_DELAY = 5.0  # segundos: agrupa las ráfagas de SharesChanged del indexado
 ATTR_DURATION = 1    # id del atributo «duración» en el protocolo Soulseek
 
 
@@ -92,6 +92,28 @@ def clean_alias(name: str, used: set[str]) -> str:
     return alias
 
 
+def _build(items: list[dict]) -> tuple[list[SharedDirectory], dict[str, SharedItem]]:
+    """Construye carpetas e items de aioslsk (dataclasses puras: seguro fuera del bucle asyncio)."""
+    dirs: dict[str, SharedDirectory] = {}   # primer componente de la ruta → carpeta
+    used: set[str] = set()
+    by_remote: dict[str, SharedItem] = {}
+    for it in items:
+        first, *mid, name = it["path"].split("/")
+        sd = dirs.get(first)
+        if sd is None:
+            alias = clean_alias(first, used)
+            sd = dirs[first] = SharedDirectory("", f"db://{alias}", alias)
+        local = it.get("local") or None
+        cls = DbSharedItem if local else TgSharedItem
+        item = cls(sd, "\\".join(mid), name.replace("\\", "_"), float(it.get("mtime") or 0),
+                   file_id=it["id"], key=it["key"], size=it["size"], local_path=local)
+        if it["dur"]:
+            item.attributes = [(ATTR_DURATION, int(it["dur"]))]
+        sd.items.add(item)
+        by_remote[item.get_remote_path()] = item
+    return list(dirs.values()), by_remote
+
+
 class DbSharesManager(SharesManager):
     def __init__(self, settings, event_bus, network, *, db, tree: ShareTree, bus: EventBus,
                  cache=None, executor_factory=None, rebuild_delay: float = REBUILD_DELAY):
@@ -113,30 +135,9 @@ class DbSharesManager(SharesManager):
     async def rebuild(self) -> None:
         async with self._rebuild_lock:
             await self.refresh_ignored()
-            rows = {r["id"]: r for r in await self.db.shared_files()}
             items = await self.tree.items()
-            dirs: dict[str, SharedDirectory] = {}   # primer componente de la ruta → carpeta
-            used: set[str] = set()
-            by_remote: dict[str, SharedItem] = {}
-            for it in items:
-                row = rows.get(it["id"])
-                if row is None:  # el árbol pudo quedar un instante por detrás de la BD
-                    continue
-                first, *mid, name = it["path"].split("/")
-                sd = dirs.get(first)
-                if sd is None:
-                    alias = clean_alias(first, used)
-                    sd = dirs[first] = SharedDirectory("", f"db://{alias}", alias)
-                local = row["path"] if "path" in row.keys() and row["path"] else None
-                cls = DbSharedItem if local else TgSharedItem
-                mtime = float(row["mtime"] or 0) if "mtime" in row.keys() else 0.0
-                item = cls(sd, "\\".join(mid), name.replace("\\", "_"), mtime,
-                           file_id=it["id"], key=it["key"], size=it["size"], local_path=local)
-                if it["dur"]:
-                    item.attributes = [(ATTR_DURATION, int(it["dur"]))]
-                sd.items.add(item)
-                by_remote[item.get_remote_path()] = item
-            self._shared_directories = list(dirs.values())
+            dirs, by_remote = await asyncio.to_thread(_build, items)
+            self._shared_directories = dirs
             self._by_remote = by_remote
             self.rebuild_term_map()
             folders, files = self.get_stats()
