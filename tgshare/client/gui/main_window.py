@@ -23,6 +23,12 @@ from .wishlist_tab import WishlistTab  # noqa: E402
 from .wizard import Wizard  # noqa: E402
 
 
+def slsk_reason(reason: str) -> str:
+    """Motivo de una desconexión de Soulseek (códigos internos → texto en el idioma activo)."""
+    return {"desconectado": _("desconectado"), "login_err": _("acceso rechazado"),
+            "kicked": _("sesión abierta en otro sitio")}.get(reason, reason)
+
+
 def tg_text(state: str) -> str:
     """Texto de la píldora de estado de Telegram (se traduce al usarlo)."""
     return {"no_api": _("Telegram: sin configurar"), "need_login": _("Telegram: falta iniciar sesión"),
@@ -112,7 +118,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.slsk_l.set_state(_("Soulseek: {user}", user=e.user), "ok")
             self.slsk_l.set_tooltip_text(_("Conectado a Soulseek como {user}", user=e.user))
         elif app.cfg.slsk_enabled or e.reason:
-            self.slsk_l.set_state(_("Soulseek: desconectado") + (f" ({e.reason})" if e.reason else ""), "err")
+            self.slsk_l.set_state(_("Soulseek: desconectado") + (f" ({slsk_reason(e.reason)})" if e.reason else ""), "err")
         else:
             self.slsk_l.set_state(_("Soulseek: desactivado"), "warn")
 

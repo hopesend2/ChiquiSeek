@@ -221,3 +221,28 @@ def test_login_qr_with_2fa(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "ask", lambda prompt, secret=False: "pw")
     src = FakeTelegramSource(password="pw")
     assert run(tmp_path, "tg-login", source=src) == 0 and src.authorized
+
+
+def test_lang_flag_translates_output_and_help(tmp_path, monkeypatch, capsys):
+    assert run(tmp_path, "--lang", "en", "tree") == 0
+    assert "There are no shared files" in capsys.readouterr().out
+    assert run(tmp_path, "--lang", "es", "tree") == 0
+    assert "No hay archivos compartidos" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        run(tmp_path, "--lang", "en", "--help")
+    assert "list your groups and channels" in capsys.readouterr().out
+
+
+def test_env_var_sets_language_and_flag_wins(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("TGSHARE_LANG", "en")
+    assert run(tmp_path, "tree") == 0
+    assert "There are no shared files" in capsys.readouterr().out
+    assert run(tmp_path, "--lang", "es", "tree") == 0  # el flag gana a la variable
+    assert "No hay archivos compartidos" in capsys.readouterr().out
+
+
+def test_language_from_config_is_used_without_flag_or_env(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("TGSHARE_LANG")
+    save_config(Paths(tmp_path), Config(language="en"))
+    assert run(tmp_path, "tree") == 0
+    assert "There are no shared files" in capsys.readouterr().out

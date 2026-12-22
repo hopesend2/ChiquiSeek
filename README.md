@@ -80,6 +80,9 @@ Varias instancias en el mismo PC: `tgshare-gui --data-dir /ruta/otra`. Los datos
 `%LOCALAPPDATA%\tgshare` (Windows) o `~/.local/share/tgshare` (Linux). También hay una CLI sin interfaz
 (`tgshare --help`).
 
+**Idioma:** español e inglés. Por defecto se usa el del sistema; se cambia en Ajustes → Red → Idioma (se aplica al
+reiniciar), con `--lang es|en` o con la variable `TGSHARE_LANG`.
+
 **Puerto:** Soulseek escucha en un puerto TCP (Ajustes → Soulseek; 0 = automático) y se abre con UPnP si el router
 lo permite (Ajustes → Red).
 

@@ -13,6 +13,8 @@ from ...common.i18n import _  # noqa: E402
 from .context import GuiContext, error_text  # noqa: E402
 from .widgets import ask_slsk_warning, error_label, pick_folder, show_error, slsk_warning  # noqa: E402
 
+LANGUAGES = ["auto", "es", "en"]  # en el mismo orden que el selector
+
 
 def _spin(title: str, value: int, lo: int, hi: int, subtitle: str = "") -> Adw.SpinRow:
     row = Adw.SpinRow.new_with_range(lo, hi, 1)
@@ -45,6 +47,14 @@ class SettingsDialog(Adw.PreferencesWindow):
                                   subtitle=_("Permite que otros se conecten directamente a ti"))
         self.upnp.set_active(cfg.upnp)
         g.add(self.upnp)
+        page.add(g)
+        g = Adw.PreferencesGroup(title=_("Idioma"))
+        self.lang = Adw.ComboRow(title=_("Idioma de la interfaz"),
+                                 subtitle=_("El cambio se aplica al reiniciar la aplicación"))
+        # los nombres de idioma van siempre en su propio idioma
+        self.lang.set_model(Gtk.StringList.new([_("Automático"), "Español", "English"]))
+        self.lang.set_selected(LANGUAGES.index(cfg.language) if cfg.language in LANGUAGES else 0)
+        g.add(self.lang)
         page.add(g)
         self.add(page)
 
@@ -158,13 +168,13 @@ class SettingsDialog(Adw.PreferencesWindow):
         new = replace(
             self.ctx.app.cfg, download_dir="" if folder == str(base) and not self.original.download_dir else folder,
             slsk_enabled=self.slsk_on.get_active(), slsk_username=self.slsk_user.get_text().strip(),
-            slsk_port=int(self.slsk_port.get_value()),
+            slsk_port=int(self.slsk_port.get_value()), language=LANGUAGES[self.lang.get_selected()],
             upnp=self.upnp.get_active(), max_uploads=int(self.up_slots.get_value()),
             upload_speed_kbps=int(self.up_speed.get_value()), download_speed_kbps=int(self.down_speed.get_value()),
             tg_daily_limit_gb=int(self.daily.get_value()), cache_max_gb=int(self.cache.get_value()), wish_interval_min=int(self.wish_every.get_value()))
         if new != self.ctx.app.cfg:
             self.ctx.run(self.ctx.app.apply_settings(new),
                          lambda restart: self.ctx.toast(
-                             _("Guardado. Reinicia ChiquiSeek para aplicar el puerto o UPnP.") if restart
+                             _("Guardado. Reinicia ChiquiSeek para aplicar los cambios.") if restart
                              else _("Ajustes guardados.")))
         return False

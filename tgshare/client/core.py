@@ -13,6 +13,7 @@ from contextlib import aclosing
 from pathlib import Path
 from typing import Any
 
+from ..common.i18n import _
 from ..common.tasks import spawn
 from .config import Config, Paths, save_config
 from .db import Database
@@ -130,9 +131,9 @@ class App:
                 self._set_tg("need_login")
         except SessionInvalid as e:
             log.warning("sesión de Telegram no válida (%s): hay que volver a iniciar sesión", e)
-            self._set_tg("need_login", "sesión caducada o revocada")
+            self._set_tg("need_login", _("sesión caducada o revocada"))
         except FloodWait as e:
-            self._set_tg("offline", f"Telegram pide esperar {e.seconds} s")
+            self._set_tg("offline", _("Telegram pide esperar {s} s", s=e.seconds))
             self._schedule_tg_retry(first_delay=e.seconds + 1)
         except TelegramUnavailable as e:
             self._set_tg("offline", str(e))
@@ -196,10 +197,10 @@ class App:
             await self.indexer.refresh_chats()
         except SessionInvalid as e:
             log.warning("sesión de Telegram no válida (%s): hay que volver a iniciar sesión", e)
-            self._set_tg("need_login", "sesión caducada o revocada")
+            self._set_tg("need_login", _("sesión caducada o revocada"))
             return
         except FloodWait as e:
-            self._set_tg("offline", f"Telegram pide esperar {e.seconds} s")
+            self._set_tg("offline", _("Telegram pide esperar {s} s", s=e.seconds))
             self._schedule_tg_retry(first_delay=e.seconds + 1)
             return
         except TelegramUnavailable as e:
@@ -413,10 +414,10 @@ class App:
     # ───────────── ajustes ─────────────
     async def apply_settings(self, new: Config) -> bool:
         """Guarda la configuración y aplica en caliente lo que se puede. Devuelve True si hace falta reiniciar
-        (UPnP, puerto o activación de Soulseek)."""
+        (UPnP, puerto, activación de Soulseek o idioma)."""
         old = self.cfg
         restart = (new.upnp != old.upnp or new.slsk_port != old.slsk_port
-                   or new.slsk_enabled != old.slsk_enabled)
+                   or new.slsk_enabled != old.slsk_enabled or new.language != old.language)
         self.cfg = new
         save_config(self.paths, new)
         if self.uploads:

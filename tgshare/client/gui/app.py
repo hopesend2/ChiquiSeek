@@ -8,25 +8,34 @@ import os
 import sys
 from pathlib import Path
 
+from ...common.i18n import _, resolve_language, set_language
 from ..config import Paths, load_config
 from ..logs import setup_logging
 
-MISSING_GTK = """No se encontró GTK4 + libadwaita para Python (PyGObject).
+
+def missing_gtk() -> str:
+    """Aviso cuando falta GTK (se traduce al usarlo, no al importar)."""
+    return (_("No se encontró GTK4 + libadwaita para Python (PyGObject).") + """
 
   Linux (Debian/Ubuntu):  sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
   Linux (Fedora):         sudo dnf install python3-gobject gtk4 libadwaita
-  Windows:                instala MSYS2 (https://www.msys2.org) y en la consola UCRT64:
+  Windows:                """ + _("instala MSYS2 (https://www.msys2.org) y en la consola UCRT64:") + """
                             pacman -S mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita \\
                                       mingw-w64-ucrt-x86_64-python-gobject
-                          o bien gvsbuild (https://github.com/wingtk/gvsbuild); y ejecuta tgshare con ese Python.
-"""
+                          """ + _("o bien gvsbuild (https://github.com/wingtk/gvsbuild); y ejecuta tgshare con ese Python.")
+            + "\n")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="tgshare-gui", description="ChiquiSeek: comparte los archivos de tus chats.")
-    p.add_argument("--data-dir", type=Path, help="directorio de datos (permite varias instancias)")
+    pre = argparse.ArgumentParser(add_help=False)  # el idioma se fija antes de construir la ayuda
+    pre.add_argument("--lang")
+    set_language(resolve_language(pre.parse_known_args(argv)[0].lang))
+    p = argparse.ArgumentParser(prog="tgshare-gui",
+                                description=_("ChiquiSeek: comparte los archivos de tus chats."))
+    p.add_argument("--data-dir", type=Path, help=_("directorio de datos (permite varias instancias)"))
     p.add_argument("--debug", action="store_true",
-                   help="registro detallado (logs por área y trazado de métodos); también TGSHARE_DEBUG=1")
+                   help=_("registro detallado (logs por área y trazado de métodos); también TGSHARE_DEBUG=1"))
+    p.add_argument("--lang", choices=["es", "en"], help=_("idioma de la interfaz (también TGSHARE_LANG)"))
     return p.parse_args(argv)
 
 
@@ -47,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
         gi.require_version("Adw", "1")
         from gi.repository import Adw, GLib, Gtk
     except (ImportError, ValueError) as e:
-        print(MISSING_GTK + f"\nDetalle: {e!r}", file=sys.stderr)
+        print(missing_gtk() + "\n" + _("Detalle: {error}", error=repr(e)), file=sys.stderr)
         return 2
 
     from ..cli import default_source_factory
@@ -74,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     log.info("GTK %s.%s.%s · libadwaita %s.%s.%s", Gtk.get_major_version(), Gtk.get_minor_version(),
              Gtk.get_micro_version(), Adw.get_major_version(), Adw.get_minor_version(), Adw.get_micro_version())
     cfg = load_config(paths)
+    set_language(resolve_language(args.lang, cfg.language))
     log.info("config: slsk_enabled=%s slsk_username=%r api_id_set=%s",
              cfg.slsk_enabled, cfg.slsk_username, bool(cfg.api_id))
 

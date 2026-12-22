@@ -48,7 +48,7 @@ Prompt sugerido para cada sesión:
 | [ ] | T22 | P3 | Un solo flujo de Telegram por archivo (lector compartido) | T15 |
 | [x] | T23 | P2 | Multi-idioma (es/en): infraestructura `i18n` | T11 |
 | [x] | T24 | P2 | Multi-idioma: traducir la GUI | T23 |
-| [ ] | T25 | P2 | Multi-idioma: CLI, mensajes del núcleo y selector de idioma | T23 |
+| [x] | T25 | P2 | Multi-idioma: CLI, mensajes del núcleo y selector de idioma | T23 |
 
 ---
 
@@ -665,5 +665,9 @@ except Exception:  # red de seguridad: nunca dejar el slot ocupado
 ## Notas del agente
 
 <!-- Apunta aquí, por ficha, lo que encuentres fuera de alcance o las decisiones que hayas tenido que tomar. -->
+
+**T24.** Pantallas de la GUI sin comprobar a mano con `LANG=en_US.UTF-8` y `LANG=es_ES.UTF-8` (no hay GTK en la máquina de desarrollo): hay que revisarlas antes de publicar. `pyproject.toml`: se añadió `E501` a `tgshare/common/locales/*` para las claves largas.
+
+**T25.** Pendiente en otra ficha: traducir `.desktop` y `metainfo.xml` (empaquetado). `format_size` y los porcentajes ya usan `fmt_decimal`. El motivo de `SlskStatus` se traduce en `gui/main_window.py` (`slsk_reason`), no en el núcleo, porque son códigos internos.
 
 **T19.** Propuestas para aioslsk (upstream), pendientes de enviar: (1) que `convert_item_to_file_data` no descarte items cuyo tamaño no se puede leer con `os.path.getsize` o que admita un proveedor de tamaño; (2) que `Network.on_message_received` compruebe `expected.done()` antes de `set_result`; (3) que `TransferManager._upload_file` permita inyectar el origen de datos (hoy hay que copiar el método entero).

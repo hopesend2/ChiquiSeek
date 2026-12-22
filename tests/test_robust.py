@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
 from support import CHAT
 
 from tgshare.client.config import Config, Paths
@@ -134,5 +135,21 @@ async def test_el_bucle_de_reintento_sobrevive_a_un_error_inesperado(tmp_path):
                 break
             await asyncio.sleep(0.05)
         assert app.tg_state == "connected"
+    finally:
+        await app.stop()
+
+
+@pytest.mark.parametrize(("lang", "text"), [
+    ("es", "sesión caducada o revocada"), ("en", "session expired or revoked")])
+async def test_motivo_de_sesion_invalida_sale_en_el_idioma_activo(tmp_path, lang, text):
+    from tgshare.common.i18n import set_language
+
+    set_language(lang)
+    app, _src = await _app_con_error(tmp_path, SessionInvalid("AuthKeyUnregisteredError"))
+    reasons: list = []
+    app.bus.subscribe(TelegramStatus, lambda e: reasons.append(e.reason))
+    await app.start()
+    try:
+        assert text in reasons
     finally:
         await app.stop()

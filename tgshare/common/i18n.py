@@ -51,6 +51,11 @@ def set_language(code: str) -> str:
     return _lang
 
 
+def resolve_language(cli: str | None, configured: str = "auto") -> str:
+    """Idioma pedido: `--lang` > variable `TGSHARE_LANG` > ajuste guardado (`auto` = el del sistema)."""
+    return cli or os.environ.get("TGSHARE_LANG") or configured
+
+
 def current_language() -> str:
     return _lang
 

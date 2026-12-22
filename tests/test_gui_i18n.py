@@ -14,8 +14,7 @@ TEXT_METHODS = {"set_title": 0, "set_label": 0, "set_text": 0, "set_tooltip_text
                 "add_response": 1, "text_col": 0, "widget_col": 0, "append": 0, "toast": 0, "notify": 0}
 # textos que no se traducen: nombres de producto, identificadores y símbolos
 EXCEPTIONS = {"", "api_id", "api_hash", "ChiquiSeek", "≥ 1 MB", "≥ 10 MB", "≥ 100 MB", "≥ 1 GB",
-              "compartidos.csv",
-              "ChiquiSeek: comparte los archivos de tus chats."}  # ayuda de argparse: se traduce en T25
+              "compartidos.csv"}
 TRANSLATORS = {"_", "tr", "tn"}
 
 
