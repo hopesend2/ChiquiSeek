@@ -86,3 +86,25 @@ async def test_resume_counts_only_what_is_streamed(env):
     up = env.make()
     assert await stream_all(env, env.ids["a.mp3"], offset=150_000) == SIZE - 150_000
     assert await up.used_today() == SIZE - 150_000
+
+
+async def test_day_change_keeps_previous_day_bytes(env):
+    day = ["2026-12-17"]
+    up = env.make(today=lambda: day[0])
+    await up.load_usage()
+    up.count_bytes(1000)
+    day[0] = "2026-12-18"  # cambia el día sin haber guardado todavía
+    up.count_bytes(50)
+    await up.flush_usage()
+    assert await env.db.get_meta("tg_bytes:2026-12-17") == "1000"
+    assert await env.db.get_meta("tg_bytes:2026-12-18") == "50"
+
+
+async def test_old_daily_counters_are_pruned(env):
+    for d in ("2026-12-01", "2026-12-10", "2026-12-17"):
+        await env.db.set_meta(f"tg_bytes:{d}", 5)
+    up = env.make(today=lambda: "2026-12-17")
+    await up.load_usage()
+    assert await env.db.get_meta("tg_bytes:2026-12-01") is None  # más de 7 días
+    assert await env.db.get_meta("tg_bytes:2026-12-10") == "5"
+    assert await up.used_today() == 5

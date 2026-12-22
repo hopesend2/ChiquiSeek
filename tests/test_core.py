@@ -83,7 +83,8 @@ async def test_ajustes_en_caliente_y_persistencia(apps, tmp_path):
     a = await apps("a")
     new = Config(**{**a.cfg.__dict__, "max_uploads": 5, "tg_daily_limit_gb": 7, "cache_max_gb": 3})
     restart = await a.apply_settings(new)
-    assert restart is True  # cambió la caché
+    assert restart is False  # todo se aplica en caliente (la caché también)
+    assert a.cache.max_bytes == 3 * 1024**3
     assert a.uploads.daily_limit == 7 * 1024**3
     assert load_config(a.paths).max_uploads == 5
 

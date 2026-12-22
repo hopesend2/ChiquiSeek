@@ -96,7 +96,7 @@ class App:
             except Exception:
                 log.exception("al desconectar Telegram")
         if self.uploads:
-            await self.uploads._save_usage()
+            await self.uploads.save_usage()
         if self.db:
             await self.db.close()
 
@@ -119,7 +119,7 @@ class App:
             self.source = self._source_factory(self.paths, self.cfg)
             self.streamer = Streamer(self.source, self.cache, self.db, self.bus)
             self.uploads.streamer = self.streamer
-            self.streamer.on_telegram_bytes = self.uploads._count_bytes
+            self.streamer.on_telegram_bytes = self.uploads.count_bytes
             self.indexer = Indexer(self.db, self.source, self.bus)
             self.live = LiveSync(self.db, self.source, self.bus)
         try:
@@ -398,7 +398,9 @@ class App:
         await self._need_slsk().cancel(did)
 
     async def remove_transfer(self, did: int, direction: str = "down") -> bool:
-        """Quita una transferencia terminada, fallida o cancelada de la lista. False si sigue viva."""
+        """Quita una transferencia terminada, fallida o cancelada de la lista. False si sigue viva.
+
+        `direction` no se usa: los ids de Soulseek son únicos entre subidas y bajadas."""
         if self.slsk is not None:
             return await self.slsk.remove(did)
         return True
@@ -411,14 +413,20 @@ class App:
     # ───────────── ajustes ─────────────
     async def apply_settings(self, new: Config) -> bool:
         """Guarda la configuración y aplica en caliente lo que se puede. Devuelve True si hace falta reiniciar
-        (puerto de Soulseek o carpeta de caché)."""
+        (UPnP, puerto o activación de Soulseek)."""
         old = self.cfg
-        restart = (new.upnp != old.upnp or new.cache_max_gb != old.cache_max_gb
-                   or new.slsk_port != old.slsk_port or new.slsk_enabled != old.slsk_enabled)
+        restart = (new.upnp != old.upnp or new.slsk_port != old.slsk_port
+                   or new.slsk_enabled != old.slsk_enabled)
         self.cfg = new
         save_config(self.paths, new)
         if self.uploads:
             self.uploads.daily_limit = new.tg_daily_limit_gb * GB
+        if self.cache is not None and new.cache_max_gb != old.cache_max_gb:
+            self.cache.max_bytes = new.cache_max_gb * GB
+            try:
+                await self.cache.evict_async()
+            except OSError:
+                log.exception("no se pudo aplicar el nuevo límite de la caché")
         if self.slsk is not None:
             self.slsk.apply_cfg(new)
         return restart

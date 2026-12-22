@@ -30,7 +30,7 @@ _SKIP_NAMES = {"filter", "redact", "add", "_insert", "_drain", "_count", "query"
                "_on_result", "_on_results", "_on_wish_results", "emit",
                # por trozo de archivo o con contenido privado (mensajes, chats)
                "read", "write", "aclose", "pm_history", "load_pms", "_log_pm", "_emit_transfer",
-               "_on_progress", "_id_of", "_count_bytes", "used_now"}
+               "_on_progress", "_id_of", "count_bytes", "used_now"}
 
 
 def _short(v: Any) -> str:

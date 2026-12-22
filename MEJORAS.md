@@ -40,7 +40,7 @@ Prompt sugerido para cada sesión:
 | [x] | T14 | P1 | `DbSharesManager.rebuild()` sin doble consulta ni bloqueo largo | — |
 | [x] | T15 | P1 | Caché: tamaño en memoria y expulsión fuera del bucle | — |
 | [x] | T16 | P1 | GUI: agrupar los `TransferUpdate` en el puente | — |
-| [ ] | T17 | P2 | Limpieza de `App` y `UploadManager` | T04 |
+| [x] | T17 | P2 | Limpieza de `App` y `UploadManager` | T04 |
 | [ ] | T18 | P2 | `db.add_folder` sin carrera | — |
 | [ ] | T19 | P2 | Concentrar los parches de aioslsk en `slsk/_compat.py` | T07 |
 | [ ] | T20 | P2 | Higiene del repositorio | — |

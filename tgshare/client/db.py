@@ -404,6 +404,13 @@ class Database:
                 (key, str(value)),
             )
 
+    async def prune_daily_usage(self, cutoff_day: str) -> int:
+        """Borra los contadores diarios de Telegram (`tg_bytes:<fecha ISO>`) anteriores a `cutoff_day`."""
+        async with self.transaction():
+            cur = await self.conn.execute(
+                "DELETE FROM meta WHERE key LIKE 'tg_bytes:%' AND key < ?", (f"tg_bytes:{cutoff_day}",))
+            return cur.rowcount
+
     # ---------- índice de archivos ----------
     # add_files / set_checkpoint / mark_deleted NO hacen commit: usar `async with db.transaction():`.
     # files_fts es una tabla sin contenido: cada alta y baja debe llevar EXACTAMENTE los mismos valores.
