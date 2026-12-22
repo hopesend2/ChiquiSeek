@@ -77,8 +77,9 @@ def split_server(spec: str) -> tuple[str, int]:
 class TgNetwork(Network):
     """`Network` que no completa respuestas esperadas que ya terminaron.
 
-    En aioslsk, si un waiter ya estaba cancelado (timeout) o resuelto, `set_result` lanza `InvalidStateError`,
-    se aborta el bucle y el resto de waiters de esa respuesta se queda sin completar (conexiones que «fallan»)."""
+    En aioslsk, si un waiter ya estaba cancelado (timeout) o resuelto, `set_result` lanza
+    `InvalidStateError`, se aborta el bucle y el resto de waiters de esa respuesta se queda sin completar
+    (conexiones que «fallan»)."""
 
     async def on_message_received(self, message, connection):
         if message.__class__ in self._MESSAGE_MAP:
@@ -220,7 +221,8 @@ class SlskNet:
             if t.state.VALUE != TransferState.DOWNLOADING:
                 continue
             old = self._dl_seen.get(id(t))
-            seen[id(t)] = old if old is not None and old[0] == t.bytes_transfered else (t.bytes_transfered, now)
+            same = old is not None and old[0] == t.bytes_transfered
+            seen[id(t)] = old if same else (t.bytes_transfered, now)
             if now - seen[id(t)][1] >= DOWNLOAD_STALL_SECS:
                 stalled.append(t)
         self._dl_seen = seen

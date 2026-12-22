@@ -2,8 +2,8 @@
 
 También engancha al log los errores no capturados (Python, hilos, asyncio y GLib/GTK).
 
-Los argumentos sensibles (contraseñas, api_hash, códigos, teléfono…) se sustituyen por `***` según el nombre del
-parámetro; además todo pasa por `SecretFilter` en `logs.py`."""
+Los argumentos sensibles (contraseñas, api_hash, códigos, teléfono…) se sustituyen por `***` según el
+nombre del parámetro; además todo pasa por `SecretFilter` en `logs.py`."""
 from __future__ import annotations
 
 import asyncio
@@ -17,7 +17,8 @@ import threading
 import time
 from typing import Any
 
-_SENSITIVE = {"password", "pw", "pass", "api_hash", "code", "phone", "secret", "token", "tok", "md5hash", "text"}
+_SENSITIVE = {"password", "pw", "pass", "api_hash", "code", "phone", "secret", "token", "tok", "md5hash",
+              "text"}
 _MAXLEN = 160
 _MARK = "_tgshare_traced"
 
@@ -118,7 +119,7 @@ def trace_class(cls: type) -> int:
 
 
 def trace_package(package: str = "tgshare.client") -> int:
-    """Importa todos los submódulos de `package` y traza sus clases. Devuelve cuántos métodos se han envuelto."""
+    """Importa los submódulos de `package` y traza sus clases. Devuelve cuántos métodos se han envuelto."""
     pkg = importlib.import_module(package)
     total = 0
     mods = [pkg]
@@ -152,9 +153,10 @@ def install_excepthooks() -> None:
         from gi.repository import GLib
 
         glog = logging.getLogger("glib")
-        levels = {GLib.LogLevelFlags.LEVEL_ERROR: logging.CRITICAL, GLib.LogLevelFlags.LEVEL_CRITICAL: logging.ERROR,
-                  GLib.LogLevelFlags.LEVEL_WARNING: logging.WARNING, GLib.LogLevelFlags.LEVEL_MESSAGE: logging.INFO,
-                  GLib.LogLevelFlags.LEVEL_INFO: logging.INFO, GLib.LogLevelFlags.LEVEL_DEBUG: logging.DEBUG}
+        flags = GLib.LogLevelFlags
+        levels = {flags.LEVEL_ERROR: logging.CRITICAL, flags.LEVEL_CRITICAL: logging.ERROR,
+                  flags.LEVEL_WARNING: logging.WARNING, flags.LEVEL_MESSAGE: logging.INFO,
+                  flags.LEVEL_INFO: logging.INFO, flags.LEVEL_DEBUG: logging.DEBUG}
 
         def glib_handler(domain, level, message, _data=None):
             lvl = logging.INFO

@@ -120,9 +120,11 @@ def _summary(transfer: Transfer, handle: StreamReaderFile | None, t_start: float
     sent = transfer.bytes_transfered or 0
     pct = f"{sent * 100 / size:.1f}%" if size else "?"
     s = (f"usuario={transfer.username} enviado={sent}/{size} ({pct}) duración={dt:.1f}s "
-         f"media={sent / dt / 1024:.0f} KiB/s origen={'caché' if cached else 'Telegram' if cached is not None else '?'}")
+         f"media={sent / dt / 1024:.0f} KiB/s "
+         f"origen={'caché' if cached else 'Telegram' if cached is not None else '?'}")
     if handle is not None:
-        s += (f" trozos={handle.chunks} espera_origen={handle.wait_total:.1f}s parón_máx={handle.wait_max:.1f}s "
+        s += (f" trozos={handle.chunks} espera_origen={handle.wait_total:.1f}s "
+              f"parón_máx={handle.wait_max:.1f}s "
               f"último_trozo_hace={time.monotonic() - handle.last_chunk_at:.1f}s")
     return s
 

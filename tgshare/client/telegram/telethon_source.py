@@ -124,10 +124,10 @@ async def drop_prefix(chunks: AsyncIterator[bytes], skip: int) -> AsyncIterator[
         yield chunk
 
 
-async def _prefetch(chunks: AsyncIterator[bytes], depth: int, timeout: float) -> AsyncIterator[bytes]:
+async def _prefetch(chunks: AsyncIterator[bytes], depth: int, chunk_timeout: float) -> AsyncIterator[bytes]:
     """Lee `chunks` por adelantado (hasta `depth` trozos) para absorber parones cortos de Telegram.
 
-    Lanza TimeoutError si no llega ningún trozo en `timeout` s. Cancela la lectura al cerrarse.
+    Lanza TimeoutError si no llega ningún trozo en `chunk_timeout` s. Cancela la lectura al cerrarse.
     """
     queue: asyncio.Queue = asyncio.Queue(maxsize=depth)
     end = object()
@@ -145,7 +145,7 @@ async def _prefetch(chunks: AsyncIterator[bytes], depth: int, timeout: float) ->
     task = asyncio.ensure_future(produce())
     try:
         while True:
-            item = await asyncio.wait_for(queue.get(), timeout)
+            item = await asyncio.wait_for(queue.get(), chunk_timeout)
             if item is end:
                 return
             if isinstance(item, BaseException):

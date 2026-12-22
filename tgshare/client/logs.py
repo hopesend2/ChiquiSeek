@@ -12,7 +12,8 @@ from ..common.logfilter import BenignToDebug, SecretFilter, quiet_libraries
 AREA_LOGS: tuple[tuple[str, tuple[str, ...], int], ...] = (
     ("errores.log", ("",), logging.WARNING),
     ("transferencias.log", ("tgshare.client.slsk.transfers", "tgshare.client.slsk.net",
-                            "tgshare.client.gui.transfers_tab", "aioslsk.transfer", "tgshare.client.transfers"), logging.DEBUG),
+                            "tgshare.client.gui.transfers_tab", "aioslsk.transfer",
+                            "tgshare.client.transfers"), logging.DEBUG),
     ("busquedas.log", ("tgshare.client.gui.search_tab", "tgshare.client.slsk.shares", "tgshare.client.shares",
                        "aioslsk.search"), logging.DEBUG),
     ("red.log", ("aioslsk.network", "aioslsk.peer", "aioslsk.server", "aioslsk.room", "aioslsk.user",

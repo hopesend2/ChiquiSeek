@@ -138,7 +138,7 @@ async def test_alias_is_clean_and_unique(tmp_path):
 
 
 async def test_missing_path_is_a_constant_time_miss(env, monkeypatch):
-    """Un par que pide miles de rutas inexistentes no puede disparar un recorrido lineal por todo el índice."""
+    """Un par que pide miles de rutas inexistentes no puede disparar un recorrido lineal por el índice."""
     from aioslsk.shares.model import SharedDirectory
 
     mgr = env[2]

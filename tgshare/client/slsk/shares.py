@@ -220,9 +220,10 @@ class DbSharesManager(SharesManager):
     def get_shared_item_cache(self, remote_path, username=None):
         item = self._by_remote.get(remote_path)
         if item is None:
-            # `_by_remote` tiene TODOS los archivos compartidos con la misma clave que usa aioslsk: un fallo aquí es
-            # definitivo. El recorrido lineal de `super()` cuesta ~250 ms de CPU con 55 000 archivos y bloquea el
-            # bucle asyncio; un par que pide miles de rutas inexistentes dejaba la app sin responder minutos.
+            # `_by_remote` tiene TODOS los archivos compartidos con la misma clave que usa aioslsk: un fallo
+            # aquí es definitivo. El recorrido lineal de `super()` cuesta ~250 ms de CPU con 55 000 archivos y
+            # bloquea el bucle asyncio; un par que pide miles de rutas inexistentes dejaba la app sin
+            # responder minutos.
             raise FileNotFoundError(f"file name {remote_path} not found in cache")
         if username and self.is_item_locked(item, username):
             from aioslsk.exceptions import FileNotSharedError
