@@ -43,8 +43,8 @@ Prompt sugerido para cada sesión:
 | [x] | T17 | P2 | Limpieza de `App` y `UploadManager` | T04 |
 | [x] | T18 | P2 | `db.add_folder` sin carrera | — |
 | [x] | T19 | P2 | Concentrar los parches de aioslsk en `slsk/_compat.py` | T07 |
-| [ ] | T20 | P2 | Higiene del repositorio | — |
-| [ ] | T21 | P2 | Documentación: separar `PLAN.md` | — |
+| [x] | T20 | P2 | Higiene del repositorio | — |
+| [x] | T21 | P2 | Documentación: separar `PLAN.md` | — |
 | [ ] | T22 | P3 | Un solo flujo de Telegram por archivo (lector compartido) | T15 |
 | [ ] | T23 | P2 | Multi-idioma (es/en): infraestructura `i18n` | T11 |
 | [ ] | T24 | P2 | Multi-idioma: traducir la GUI | T23 |

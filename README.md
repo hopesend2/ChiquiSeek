@@ -94,5 +94,6 @@ ruff check .
 
 La interfaz necesita PyGObject (GTK 4.10+, libadwaita 1.4+). En Windows, instala
 [MSYS2](https://www.msys2.org) y usa su Python de UCRT64 (ver [packaging/README.md](packaging/README.md)).
-La arquitectura y las decisiones están en
-[PLAN.md](PLAN.md).
+La arquitectura vigente está en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md); el historial de versiones, en
+[CHANGELOG.md](CHANGELOG.md). El plan original (histórico, incluye partes que ya no existen) está en
+[docs/historico/PLAN-v1.md](docs/historico/PLAN-v1.md).

@@ -11,8 +11,8 @@ dist/
 *.db
 config.toml
 deploy/.env
-build/
-dist/
 
 tgshare/client/_api_blob.py
 build_log.txt
+%SystemDrive%/
+NVIDIA Corporation/
