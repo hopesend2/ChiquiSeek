@@ -1,6 +1,7 @@
 """Carga/guarda config.toml y rutas de datos (platformdirs)."""
 from __future__ import annotations
 
+import logging
 import tomllib
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -9,6 +10,7 @@ import platformdirs
 import tomli_w
 
 APP_NAME = "tgshare"
+log = logging.getLogger(__name__)
 
 
 def default_data_dir() -> Path:
@@ -73,14 +75,60 @@ class Paths:
         return Path(cfg.download_dir) if cfg.download_dir else self.data_dir / "downloads"
 
 
+# Rangos admitidos (mín., máx.); fuera de rango se recorta al límite.
+_RANGES: dict[str, tuple[int, int]] = {
+    "slsk_port": (1024, 65534),   # además se admite 0 (= elegir uno libre)
+    "max_uploads": (1, 50),
+    "upload_speed_kbps": (0, 10**9),
+    "download_speed_kbps": (0, 10**9),
+    "tg_daily_limit_gb": (0, 10000),
+    "cache_max_gb": (1, 10000),
+    "wish_interval_min": (5, 1440),
+}
+
+
+def _coerce(name: str, value, default):
+    """Devuelve el valor válido para `name` o `default` si el tipo no encaja (con aviso)."""
+    ok = True
+    if name == "ignored_users":
+        ok = value is None or (isinstance(value, list) and all(isinstance(x, str) for x in value))
+    elif isinstance(default, bool):
+        ok = isinstance(value, bool)
+    elif isinstance(default, int):
+        if isinstance(value, str) and value.isascii() and value.isdigit():
+            value = int(value)
+        ok = isinstance(value, int) and not isinstance(value, bool)
+    elif isinstance(default, str):
+        ok = isinstance(value, str)
+    if not ok:
+        log.warning("config.toml: valor no válido para %s: %r (se usa %r)", name, value, default)
+        return default
+    if name in _RANGES:
+        lo, hi = _RANGES[name]
+        fixed = value
+        if name == "slsk_port" and value == 0:
+            return 0
+        fixed = min(max(value, lo), hi)
+        if name == "slsk_port" and value < 0:
+            fixed = 0
+        if fixed != value:
+            log.warning("config.toml: %s=%r fuera de rango, se usa %r", name, value, fixed)
+        return fixed
+    return value
+
+
 def load_config(paths: Paths) -> Config:
-    """Lee config.toml; las claves que falten toman el valor por defecto y las desconocidas se ignoran."""
+    """Lee config.toml, validando tipos y rangos; lo que falte o no sea válido toma el valor por defecto."""
     cfg = Config()
     if paths.config.exists():
         data = tomllib.loads(paths.config.read_text(encoding="utf-8"))
+        known = {f.name for f in fields(Config)}
+        for key in data:
+            if key not in known or key == "api_builtin":
+                log.info("config.toml: clave desconocida ignorada: %s", key)
         for f in fields(Config):
             if f.name != "api_builtin" and f.name in data:
-                setattr(cfg, f.name, data[f.name])
+                setattr(cfg, f.name, _coerce(f.name, data[f.name], getattr(Config(), f.name)))
     if not cfg.api_id or not cfg.api_hash:  # credenciales incluidas en el build, si las hay
         from .builtin_api import builtin_api
         if (b := builtin_api()) is not None:

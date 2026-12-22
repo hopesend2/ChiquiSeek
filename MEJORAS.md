@@ -34,7 +34,7 @@ Prompt sugerido para cada sesión:
 | [x] | T08 | P0 | Errores de conexión o sesión de Telegram no tumban la app | — |
 | [x] | T09 | P0 | Las credenciales incluidas en el build no se guardan en `config.toml` | — |
 | [x] | T10 | P1 | Silenciar el ruido conocido de aioslsk en `errores.log` | T01 |
-| [ ] | T11 | P1 | Validar `config.toml` al cargarlo | T09 |
+| [x] | T11 | P1 | Validar `config.toml` al cargarlo | T09 |
 | [ ] | T12 | P1 | CI de tests y lint, y arreglar los avisos de ruff | — |
 | [ ] | T13 | P1 | Escrituras en la BD por lotes (`executemany`) | — |
 | [ ] | T14 | P1 | `DbSharesManager.rebuild()` sin doble consulta ni bloqueo largo | — |

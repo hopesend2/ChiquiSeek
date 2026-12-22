@@ -80,3 +80,36 @@ def test_slsk_password_never_logged(tmp_path):
         for h in list(logging.getLogger().handlers):
             logging.getLogger().removeHandler(h)
             h.close()
+
+
+def _load(tmp_path, toml):
+    paths = Paths(tmp_path)
+    paths.config.write_text(toml, encoding="utf-8")
+    return load_config(paths)
+
+
+def test_wrong_type_falls_back_to_default(tmp_path, caplog):
+    cfg = _load(tmp_path, 'upnp = "si"\nslsk_username = 5\nignored_users = [1]\n')
+    d = Config()
+    assert (cfg.upnp, cfg.slsk_username, cfg.ignored_users) == (d.upnp, d.slsk_username, d.ignored_users)
+    assert "valor no válido para upnp" in caplog.text
+
+
+def test_numeric_string_is_converted_and_bool_rejected(tmp_path):
+    cfg = _load(tmp_path, 'slsk_port = "2234"\nmax_uploads = true\n')
+    assert cfg.slsk_port == 2234
+    assert cfg.max_uploads == Config().max_uploads
+
+
+def test_out_of_range_is_clamped(tmp_path):
+    cfg = _load(tmp_path, "cache_max_gb = -1\nmax_uploads = 999\nslsk_port = 80\nwish_interval_min = 1\n")
+    assert (cfg.cache_max_gb, cfg.max_uploads, cfg.slsk_port, cfg.wish_interval_min) == (1, 50, 1024, 5)
+    assert _load(tmp_path, "slsk_port = 0\n").slsk_port == 0
+    assert _load(tmp_path, "slsk_port = 70000\n").slsk_port == 65534
+
+
+def test_unknown_keys_and_api_builtin_are_ignored(tmp_path, caplog):
+    caplog.set_level("INFO")
+    cfg = _load(tmp_path, 'rara = "secreto"\napi_builtin = true\n')
+    assert cfg.api_builtin is False
+    assert "rara" in caplog.text and "secreto" not in caplog.text
