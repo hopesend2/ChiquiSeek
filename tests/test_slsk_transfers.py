@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -12,6 +11,7 @@ from aioslsk.transfer.model import FailReason
 from tgshare.client.db import Database
 from tgshare.client.events import DailyLimitReached, EventBus
 from tgshare.client.shares.indexer import Indexer
+from tgshare.client.slsk._compat import fingerprint
 from tgshare.client.slsk.shares import is_tg_path
 from tgshare.client.slsk.transfers import (
     UPSTREAM_UPLOAD_FILE_SHA256,
@@ -222,6 +222,5 @@ async def test_reader_adapter_chunks_and_close(env):
 
 
 def test_upload_file_copy_matches_upstream():
-    src = inspect.getsource(TransferManager._upload_file)
-    assert hashlib.sha256(src.encode()).hexdigest() == UPSTREAM_UPLOAD_FILE_SHA256, (
+    assert fingerprint(TransferManager._upload_file) == UPSTREAM_UPLOAD_FILE_SHA256, (
         "aioslsk cambió TransferManager._upload_file: revisa la copia en tgshare/client/slsk/transfers.py")

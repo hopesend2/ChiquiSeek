@@ -9,7 +9,7 @@ from tgshare.client.shares.indexer import Indexer
 from tgshare.client.telegram.fake_source import FakeTelegramSource, fake_content, make_file
 from tgshare.client.telegram.source import FileGone, TgChat
 from tgshare.client.transfers.cache import FileCache
-from tgshare.client.transfers.streamer import Streamer
+from tgshare.client.transfers.streamer import StreamAborted, Streamer
 
 CH = TgChat(-1001, "Música", "channel", False, 5)
 SIZE = 300_000
@@ -100,7 +100,7 @@ async def test_concurrent_readers_same_file(env):
     a, b = await asyncio.gather(read(st, row), read(st, row))
     assert a == b == fake_content(7, SIZE)
     assert cache.acquire(row["key"]) is not None
-    assert len(src.stream_calls) == 2  # el segundo hizo streaming propio, sin pisar la caché
+    assert len(src.stream_calls) == 1  # un solo flujo desde Telegram: el segundo lee del `.part` del primero
     assert await read(st, row) == fake_content(7, SIZE)
 
 
@@ -159,3 +159,52 @@ async def test_lru_eviction_through_streamer(env, tmp_path):
     await read(st, row)
     await read(st, row2)
     assert cache.acquire(row["key"]) is None and cache.acquire(row2["key"]) is not None
+
+
+async def test_shared_reader_one_telegram_stream_with_slow_source(env):
+    db, src, cache, st, row, _, _ = env
+    src.chunk_delay = 0.01
+    counted: list[int] = []
+    st.on_telegram_bytes = counted.append
+    a, b, c = await asyncio.gather(read(st, row), read(st, row), read(st, row))
+    assert a == b == c == fake_content(7, SIZE)
+    assert len(src.stream_calls) == 1
+    assert sum(counted) == SIZE  # el contador diario suma el archivo una sola vez
+    assert cache.acquire(row["key"]) is not None
+    assert not list((cache.root).glob("*.part"))
+
+
+async def test_follower_with_offset_inside_the_written_part(env):
+    db, src, cache, st, row, _, _ = env
+    src.chunk_delay = 0.01
+
+    async def late():
+        await asyncio.sleep(0.05)  # el principal ya lleva algo escrito
+        return await read(st, row, 1000)
+
+    a, b = await asyncio.gather(read(st, row), late())
+    assert a == fake_content(7, SIZE)
+    assert b == fake_content(7, SIZE)[1000:]
+    assert len(src.stream_calls) == 1
+
+
+async def test_primary_cancelled_makes_follower_fail_without_hanging(env):
+    db, src, cache, st, row, _, _ = env
+    src.chunk_delay = 0.02
+    primary = asyncio.create_task(read(st, row))
+    await asyncio.sleep(0.05)
+    follower = asyncio.create_task(read(st, row))
+    await asyncio.sleep(0.05)
+    primary.cancel()
+    with pytest.raises(StreamAborted):
+        await asyncio.wait_for(follower, timeout=3)
+    assert list(cache.root.iterdir()) == []  # sin restos
+    assert await read(st, row) == fake_content(7, SIZE)  # y después se puede volver a pedir
+
+
+async def test_file_gone_reaches_the_follower(env):
+    db, src, cache, st, row, _, _ = env
+    src.chunk_delay = 0.01
+    src.gone.add((-1001, 7))
+    results = await asyncio.gather(read(st, row), read(st, row), return_exceptions=True)
+    assert all(isinstance(r, FileGone) for r in results)

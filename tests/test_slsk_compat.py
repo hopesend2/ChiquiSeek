@@ -1,15 +1,11 @@
 """Los parches de aioslsk dependen de su código interno: si una versión nueva lo cambia, se revisan."""
-import hashlib
-import inspect
 
 from aioslsk.network.network import Network
 from aioslsk.shares import utils
 
 from tgshare.client.slsk import _compat
 
-
-def _sha(fn) -> str:
-    return hashlib.sha256(inspect.getsource(fn).encode()).hexdigest()
+_sha = _compat.fingerprint
 
 
 def test_convert_item_to_file_data_matches_upstream():

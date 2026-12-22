@@ -33,9 +33,10 @@ from .shares import file_id_from_tg_path, is_tg_path
 
 log = logging.getLogger(__name__)
 
-# sha256 de inspect.getsource(TransferManager._upload_file) en aioslsk 1.7.3: `TgTransferManager._upload_file`
-# es una copia suya con dos líneas cambiadas. Si alguien actualiza aioslsk, el test lo detecta.
-UPSTREAM_UPLOAD_FILE_SHA256 = "dfe4566c3a5a428ec393ab31ffb6098438d9f3aa1dc7da459b7837ab1e74ad62"
+# Huella (`_compat.fingerprint`, insensible al formato) de TransferManager._upload_file en aioslsk
+# 1.7.3/1.7.4: `TgTransferManager._upload_file` es una copia suya con dos líneas cambiadas.
+# Si alguien actualiza aioslsk, el test lo detecta.
+UPSTREAM_UPLOAD_FILE_SHA256 = "c20c4da506eab7152ad4eefdc549092dc722fd6546c98d532f7e24da27b35a7e"
 
 
 STALL_SECS = 180   # sin enviar ni un byte durante tanto → se corta la subida y se libera el slot

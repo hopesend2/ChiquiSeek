@@ -69,8 +69,12 @@ class CacheWriter:
         self.written = 0
         self._closed = False
 
+    def _write_flush(self, chunk: bytes) -> None:
+        self._f.write(chunk)
+        self._f.flush()  # otros lectores del `.part` (lector compartido) deben ver lo escrito
+
     async def write(self, chunk: bytes) -> None:
-        await asyncio.to_thread(self._f.write, chunk)
+        await asyncio.to_thread(self._write_flush, chunk)
         self.written += len(chunk)
 
     async def finish(self) -> bool:
@@ -99,7 +103,10 @@ class CacheWriter:
     def abort(self) -> None:
         """Descarta lo escrito. Se puede llamar varias veces."""
         self._close()
-        self.part.unlink(missing_ok=True)
+        try:
+            self.part.unlink(missing_ok=True)
+        except OSError:  # p. ej. en Windows, otro lector lo tiene abierto: lo borra `cleanup` al arrancar
+            log.warning("no se pudo borrar %s", self.part)
         self._cache._writing.discard(self.key)
 
     def _close(self) -> None:

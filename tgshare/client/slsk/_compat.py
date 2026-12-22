@@ -5,21 +5,49 @@ Hay tres puntos frágiles que dependen del código interno de aioslsk (fijado a 
 1. `aioslsk.shares.utils.convert_item_to_file_data` se sustituye con `install()` (función global).
 2. `TgNetwork.on_message_received` (en `net.py`) reescribe un método interno de `Network`.
 3. `TgTransferManager._upload_file` (en `transfers.py`) es una copia de un método de `TransferManager`;
-   su hash está en `UPSTREAM_UPLOAD_FILE_SHA256` y lo comprueba `tests/test_slsk_transfers.py`.
+   su huella está en `UPSTREAM_UPLOAD_FILE_SHA256` y lo comprueba `tests/test_slsk_transfers.py`.
 
 Para los dos primeros se guarda aquí el SHA-256 del código original (`inspect.getsource`); los tests de
 `tests/test_slsk_compat.py` fallan si una versión nueva de aioslsk lo cambia: hay que revisar el parche.
 """
 from __future__ import annotations
 
+import hashlib
+import inspect
+import io
 import os
+import textwrap
+import tokenize
 
 from aioslsk.protocol.primitives import Attribute, FileData
 from aioslsk.shares import utils as _slsk_utils
 from aioslsk.shares.model import SharedItem
 
-UPSTREAM_CONVERT_ITEM_SHA256 = "0763933b16e577053dd04caf972d44ad4e733642fc0979da7e9a78746b53e233"
-UPSTREAM_ON_MESSAGE_RECEIVED_SHA256 = "7f2b35ea60c6b08f32ddb5c7b5f1fb4f5dbf8ee5e7f78cde45e300605e3e3ac5"
+_SKIP = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT,
+         tokenize.ENDMARKER}
+
+
+def fingerprint(fn) -> str:
+    """SHA-256 del código de `fn` sin tener en cuenta el formato (espacios, saltos de línea, comentarios y
+    comas finales). aioslsk 1.7.4 solo reformateó el código de 1.7.3: así no salta, pero sí si cambia
+    la lógica."""
+    return fingerprint_source(inspect.getsource(fn))
+
+
+def fingerprint_source(src: str) -> str:
+    src = textwrap.dedent(src)
+    toks = [t.string for t in tokenize.generate_tokens(io.StringIO(src).readline) if t.type not in _SKIP]
+    out: list[str] = []
+    for i, t in enumerate(toks):
+        if t == "," and i + 1 < len(toks) and toks[i + 1] in (")", "]", "}"):
+            continue
+        out.append(t)
+    return hashlib.sha256("\x00".join(out).encode()).hexdigest()
+
+
+# Huellas (`fingerprint`) del código original de aioslsk 1.7.3 (idéntico en 1.7.4 salvo el formato).
+UPSTREAM_CONVERT_ITEM_SHA256 = "a00ced1f9c2b56c346eb1ceb825b4300d500b863dfd2737ef637a57b268b7068"
+UPSTREAM_ON_MESSAGE_RECEIVED_SHA256 = "503268d7e4371c5960090fd5453b2fdb7113c89b90463ed6d8011af5254a9422"
 
 _original_convert = _slsk_utils.convert_item_to_file_data
 _installed = False
