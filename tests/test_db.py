@@ -1,7 +1,7 @@
 import pytest
 
 from tgshare.client.db import SCHEMA_VERSION, Database, ProtectedChat, UnknownChat
-from tgshare.client.telegram.source import TgChat
+from tgshare.client.telegram.source import TgChat, TgFile
 
 A = TgChat(-1001, "Música Indie", "channel", False, 5)
 B = TgChat(-1002, "Libros", "supergroup", False, 9)
@@ -112,3 +112,32 @@ async def test_pm_log_keeps_last_messages_per_user(tmp_path):
     await db.delete_pms("bob")  # sin distinguir mayúsculas
     assert [r["user"] for r in await db.load_pms()] == ["ana"]
     await db.close()
+
+
+def _tg_file(msg_id, chat_id=-1001):
+    return TgFile(chat_id, msg_id, f"tg-d{msg_id}", "document", f"informe{msg_id}.pdf", 10, None,
+                  "2024-01-01", None, None, None, None, None)
+
+
+async def test_add_files_in_batches_dedups_and_indexes(db):
+    await db.upsert_chats([A])
+    await db.set_shared(-1001, True)
+    async with db.transaction():
+        assert await db.add_files([_tg_file(i) for i in range(1, 101)], "Música Indie") == 100
+    batch = [_tg_file(i) for i in range(1, 1201)] + [_tg_file(i) for i in range(1100, 1201)]
+    async with db.transaction():
+        assert await db.add_files(batch, "Música Indie") == 1100  # 100 ya existían, 101 repetidos en el lote
+    assert await db.count_files(-1001) == 1200
+    for i in (1, 100, 101, 600, 1200):
+        found = await db.search_files(f"informe{i}", limit=50)  # la búsqueda es por prefijo
+        assert i in [r["msg_id"] for r in found]
+
+
+async def test_mark_deleted_removes_from_search(db):
+    await db.upsert_chats([A])
+    await db.set_shared(-1001, True)
+    async with db.transaction():
+        await db.add_files([_tg_file(i) for i in range(1, 6)], "Música Indie")
+        assert await db.mark_deleted(-1001, [2, 3, 99]) == 2
+    assert await db.search_files("informe2") == []
+    assert len(await db.search_files("informe4")) == 1

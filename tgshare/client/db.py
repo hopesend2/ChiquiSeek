@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +17,17 @@ from .telegram.source import KINDS, TgChat, TgFile
 SCHEMA_VERSION = 5
 DEFAULT_TYPES = "document,audio,video"
 LOCAL_BASE = -(2**50)  # ids de «chat» de las carpetas locales: lejos de los de Telegram
+SQL_CHUNK = 500        # máximo de parámetros en un `IN (...)`
+
+# files_fts es una tabla sin contenido: cada alta y baja debe llevar EXACTAMENTE los mismos valores.
+FTS_INSERT = "INSERT INTO files_fts(rowid, name, performer, title, folder) VALUES(?,?,?,?,?)"
+FTS_DELETE = ("INSERT INTO files_fts(files_fts, rowid, name, performer, title, folder) "
+              "VALUES('delete',?,?,?,?,?)")
+
+
+def _chunks(items: list, n: int = SQL_CHUNK) -> Iterator[list]:
+    for i in range(0, len(items), n):
+        yield items[i:i + n]
 
 SCHEMA_V1 = """
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
@@ -215,22 +226,22 @@ class Database:
         chats = list(chats)
         async with self.transaction():
             old = {r["chat_id"]: folder_name(r["alias"], r["title"]) for r in await self.list_chats()}
-            for c in chats:
-                await self.conn.execute(
-                    "INSERT INTO chats(chat_id, title, kind, protected, available) VALUES(?,?,?,?,1) "
-                    "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title, kind=excluded.kind, "
-                    "protected=excluded.protected, available=1, "
-                    "shared=CASE WHEN excluded.protected=1 THEN 0 ELSE chats.shared END",
-                    (c.chat_id, c.title, c.kind, int(c.protected)),
-                )
+            await self.conn.executemany(
+                "INSERT INTO chats(chat_id, title, kind, protected, available) VALUES(?,?,?,?,1) "
+                "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title, kind=excluded.kind, "
+                "protected=excluded.protected, available=1, "
+                "shared=CASE WHEN excluded.protected=1 THEN 0 ELSE chats.shared END",
+                [(c.chat_id, c.title, c.kind, int(c.protected)) for c in chats],
+            )
             ids = [c.chat_id for c in chats]
             marks = ",".join("?" * len(ids))
             where = f" AND chat_id NOT IN ({marks})" if ids else ""
             # las carpetas locales no aparecen en Telegram: su disponibilidad la decide el indexador local
             await self.conn.execute("UPDATE chats SET available=0 WHERE kind!='folder'" + where, ids)
+            rows = await (await self.conn.execute("SELECT chat_id, alias, title FROM chats")).fetchall()
+            current = {r["chat_id"]: folder_name(r["alias"], r["title"]) for r in rows}
             for c in chats:  # el título puede cambiar la carpeta (si no hay alias)
-                row = await self.get_chat(c.chat_id)
-                new = folder_name(row["alias"], row["title"])
+                new = current[c.chat_id]
                 if c.chat_id in old and old[c.chat_id] != new:
                     await self._refresh_fts_folder(c.chat_id, old[c.chat_id], new)
 
@@ -262,8 +273,8 @@ class Database:
             rows = await (await self.conn.execute(
                 "SELECT id, name, performer, title FROM files WHERE chat_id=? AND deleted=0", (chat_id,)
             )).fetchall()
-            for r in rows:
-                await self._fts_delete(r["id"], r["name"], r["performer"], r["title"], folder)
+            await self.conn.executemany(FTS_DELETE, [
+                (r["id"], r["name"], r["performer"] or "", r["title"] or "", folder) for r in rows])
             await self.conn.execute("DELETE FROM files WHERE chat_id=?", (chat_id,))
             await self.conn.execute("DELETE FROM chats WHERE chat_id=?", (chat_id,))
 
@@ -288,36 +299,43 @@ class Database:
             seen: set[str] = set()
             next_msg = (await (await self.conn.execute(
                 "SELECT COALESCE(MAX(msg_id), 0) FROM files WHERE chat_id=?", (chat_id,))).fetchone())[0]
+            first_new = next_msg + 1
+            new_rows: list[tuple] = []
+            new_names: dict[int, str] = {}  # msg_id -> nombre
+            revived: list[tuple] = []
+            updates: list[tuple] = []
             for f in found:
                 seen.add(f.path)
                 r = old.get(f.path)
                 if r is None:
                     next_msg += 1
-                    cur = await self.conn.execute(
-                        "INSERT INTO files(chat_id, msg_id, key, kind, name, size, path, subdir, mtime) "
-                        "VALUES(?,?,?,?,?,?,?,?,?)",
-                        (chat_id, next_msg, f.key, f.kind, f.name, f.size, f.path, f.subdir, f.mtime))
-                    await self._fts_insert(cur.lastrowid, f.name, folder)
+                    new_rows.append((chat_id, next_msg, f.key, f.kind, f.name, f.size, f.path,
+                                     f.subdir, f.mtime))
+                    new_names[next_msg] = f.name
                     added += 1
                     continue
                 if r["deleted"]:  # reapareció
-                    await self._fts_insert(r["id"], r["name"], folder)
+                    revived.append((r["id"], r["name"], "", "", folder))
                 if r["deleted"] or (r["size"], r["mtime"], r["kind"]) != (f.size, f.mtime, f.kind):
-                    await self.conn.execute(
-                        "UPDATE files SET size=?, mtime=?, kind=?, key=?, deleted=0 WHERE id=?",
-                        (f.size, f.mtime, f.kind, f.key, r["id"]))
+                    updates.append((f.size, f.mtime, f.kind, f.key, r["id"]))
                     changed += 1
-            for p, r in old.items():
-                if p not in seen and not r["deleted"]:
-                    await self._fts_delete(r["id"], r["name"], r["performer"], r["title"], folder)
-                    await self.conn.execute("UPDATE files SET deleted=1 WHERE id=?", (r["id"],))
-                    removed += 1
+            gone = [r for p, r in old.items() if p not in seen and not r["deleted"]]
+            removed = len(gone)
+            await self.conn.executemany(
+                "INSERT INTO files(chat_id, msg_id, key, kind, name, size, path, subdir, mtime) "
+                "VALUES(?,?,?,?,?,?,?,?,?)", new_rows)
+            if new_rows:
+                ids = await (await self.conn.execute(
+                    "SELECT id, msg_id FROM files WHERE chat_id=? AND msg_id>=?", (chat_id, first_new))
+                ).fetchall()
+                revived += [(r["id"], new_names[r["msg_id"]], "", "", folder) for r in ids]
+            await self.conn.executemany(FTS_INSERT, revived)
+            await self.conn.executemany(
+                "UPDATE files SET size=?, mtime=?, kind=?, key=?, deleted=0 WHERE id=?", updates)
+            await self.conn.executemany(FTS_DELETE, [
+                (r["id"], r["name"], r["performer"] or "", r["title"] or "", folder) for r in gone])
+            await self.conn.executemany("UPDATE files SET deleted=1 WHERE id=?", [(r["id"],) for r in gone])
         return added, changed, removed
-
-    async def _fts_insert(self, rowid: int, name: str, folder: str) -> None:
-        await self.conn.execute(
-            "INSERT INTO files_fts(rowid, name, performer, title, folder) VALUES(?,?,?,?,?)",
-            (rowid, name, "", "", folder))
 
     async def get_chat(self, chat_id: int) -> aiosqlite.Row | None:
         return await (await self.conn.execute("SELECT * FROM chats WHERE chat_id=?", (chat_id,))).fetchone()
@@ -392,21 +410,44 @@ class Database:
 
     async def add_files(self, files: Iterable[TgFile], folder: str) -> int:
         """Inserta (ignorando duplicados chat_id+msg_id) y los indexa en FTS. Devuelve cuántos son nuevos."""
-        new = 0
+        unique: dict[tuple[int, int], TgFile] = {}
         for f in files:
-            cur = await self.conn.execute(
+            unique.setdefault((f.chat_id, f.msg_id), f)  # el primero de cada clave gana
+        by_chat: dict[int, list[TgFile]] = {}
+        for f in unique.values():
+            by_chat.setdefault(f.chat_id, []).append(f)
+        new = 0
+        for chat_id, items in by_chat.items():
+            existing: set[int] = set()
+            for part in _chunks([f.msg_id for f in items]):
+                existing.update(await self._existing_msg_ids(chat_id, part))
+            fresh = [f for f in items if f.msg_id not in existing]
+            if not fresh:
+                continue
+            await self.conn.executemany(
                 "INSERT OR IGNORE INTO files(chat_id, msg_id, key, kind, name, size, mime, date, duration, "
                 "width, height, performer, title) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (f.chat_id, f.msg_id, f.key, f.kind, f.name, f.size, f.mime, f.date, f.duration,
-                 f.width, f.height, f.performer, f.title),
+                [(f.chat_id, f.msg_id, f.key, f.kind, f.name, f.size, f.mime, f.date, f.duration,
+                  f.width, f.height, f.performer, f.title) for f in fresh],
             )
-            if cur.rowcount == 1:
-                await self.conn.execute(
-                    "INSERT INTO files_fts(rowid, name, performer, title, folder) VALUES(?,?,?,?,?)",
-                    (cur.lastrowid, f.name, f.performer or "", f.title or "", folder),
-                )
-                new += 1
+            ids: dict[int, int] = {}
+            for part in _chunks([f.msg_id for f in fresh]):
+                marks = ",".join("?" * len(part))
+                rows = await (await self.conn.execute(
+                    f"SELECT id, msg_id FROM files WHERE chat_id=? AND msg_id IN ({marks})", (chat_id, *part)
+                )).fetchall()
+                ids.update({r["msg_id"]: r["id"] for r in rows})
+            await self.conn.executemany(FTS_INSERT, [
+                (ids[f.msg_id], f.name, f.performer or "", f.title or "", folder) for f in fresh])
+            new += len(fresh)
         return new
+
+    async def _existing_msg_ids(self, chat_id: int, msg_ids: list[int]) -> list[int]:
+        marks = ",".join("?" * len(msg_ids))
+        rows = await (await self.conn.execute(
+            f"SELECT msg_id FROM files WHERE chat_id=? AND msg_id IN ({marks})", (chat_id, *msg_ids)
+        )).fetchall()
+        return [r["msg_id"] for r in rows]
 
     async def mark_deleted(self, chat_id: int | None, msg_ids: list[int], groups_only: bool = False) -> int:
         """Marca archivos como borrados y los saca de FTS.
@@ -415,6 +456,18 @@ class Database:
         """
         if not msg_ids:
             return 0
+        rows: list[aiosqlite.Row] = []
+        for part in _chunks(list(msg_ids)):
+            rows += await self._deleted_candidates(chat_id, part, groups_only)
+        await self.conn.executemany(FTS_DELETE, [
+            (r["id"], r["name"], r["performer"] or "", r["ftitle"] or "",
+             folder_name(r["alias"], r["ctitle"]))
+            for r in rows])
+        await self.conn.executemany("UPDATE files SET deleted=1 WHERE id=?", [(r["id"],) for r in rows])
+        return len(rows)
+
+    async def _deleted_candidates(self, chat_id: int | None, msg_ids: list[int],
+                                  groups_only: bool) -> list[aiosqlite.Row]:
         marks = ",".join("?" * len(msg_ids))
         q = (
             "SELECT f.id, f.name, f.performer, f.title AS ftitle, c.alias, c.title AS ctitle "
@@ -427,32 +480,17 @@ class Database:
             args.append(chat_id)
         if chat_id is None or groups_only:
             q += " AND c.kind='group'"
-        rows = await (await self.conn.execute(q, args)).fetchall()
-        for r in rows:
-            await self._fts_delete(r["id"], r["name"], r["performer"], r["ftitle"],
-                                   folder_name(r["alias"], r["ctitle"]))
-            await self.conn.execute("UPDATE files SET deleted=1 WHERE id=?", (r["id"],))
-        return len(rows)
-
-    async def _fts_delete(self, rowid: int, name: str, performer: str | None, title: str | None,
-                          folder: str) -> None:
-        await self.conn.execute(
-            "INSERT INTO files_fts(files_fts, rowid, name, performer, title, folder) "
-            "VALUES('delete',?,?,?,?,?)",
-            (rowid, name, performer or "", title or "", folder),
-        )
+        return list(await (await self.conn.execute(q, args)).fetchall())
 
     async def _refresh_fts_folder(self, chat_id: int, old: str, new: str) -> None:
         """La carpeta (alias/título) forma parte del texto indexado: reindexar los archivos del chat."""
         rows = await (await self.conn.execute(
             "SELECT id, name, performer, title FROM files WHERE chat_id=? AND deleted=0", (chat_id,)
         )).fetchall()
-        for r in rows:
-            await self._fts_delete(r["id"], r["name"], r["performer"], r["title"], old)
-            await self.conn.execute(
-                "INSERT INTO files_fts(rowid, name, performer, title, folder) VALUES(?,?,?,?,?)",
-                (r["id"], r["name"], r["performer"] or "", r["title"] or "", new),
-            )
+        await self.conn.executemany(FTS_DELETE, [
+            (r["id"], r["name"], r["performer"] or "", r["title"] or "", old) for r in rows])
+        await self.conn.executemany(FTS_INSERT, [
+            (r["id"], r["name"], r["performer"] or "", r["title"] or "", new) for r in rows])
 
     async def get_sync(self, chat_id: int, kind: str) -> tuple[int, bool]:
         row = await (await self.conn.execute(
