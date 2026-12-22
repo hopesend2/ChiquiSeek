@@ -84,7 +84,7 @@ class TransfersTab(Gtk.Box):
         self.table.text_col("Red", 7, width=90)
         self.table.set_menu(self._menu)
         self.append(self.table.widget)
-        ctx.on(TransferUpdate, self._on_update)
+        ctx.on_coalesced(TransferUpdate, self._on_update, key=lambda e: (e.direction, e.id))
 
     def _menu(self) -> list:
         entries = [("Pausar", lambda: self._act("pause", lambda r: r.can_pause)),

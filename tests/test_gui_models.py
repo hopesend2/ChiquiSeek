@@ -200,7 +200,6 @@ def test_red_en_transferencias_y_busquedas():
 
 
 def test_limpiar_terminadas_incluye_las_fallidas():
-    from tgshare.client.events import TransferUpdate
     from tgshare.client.gui.models import TransfersModel
 
     m = TransfersModel()
@@ -263,7 +262,6 @@ def test_arbol_de_busqueda_incremental():
 
 
 def test_percent_text_decimal_and_upload_cancel():
-    from tgshare.client.events import TransferUpdate
     from tgshare.client.gui.models import TransfersModel
 
     m = TransfersModel()
@@ -284,3 +282,26 @@ def test_chat_history_restores_private_conversations():
     c = m.convs["pm:bob"]
     assert [(x.kind, x.user, x.text) for x in c.msgs] == [("other", "bob", "hola"), ("me", "yo", "qué tal")]
     assert c.unread == 0 and "/" in c.msgs[0].stamp
+
+
+async def test_bridge_agrupa_eventos_por_clave():
+    ui: queue.Queue = queue.Queue()
+    bridge = AsyncBridge(ui.put)
+    bridge.start()
+    try:
+        bus = EventBus()
+        out: list[TransferUpdate] = []
+        bridge.on_coalesced(bus, TransferUpdate, out.append, key=lambda e: (e.direction, e.id), interval=0.05)
+
+        async def burst():
+            for i in range(100):
+                bus.emit(TransferUpdate("down", 1, "u", "a.mp3", 100, i, "transferring"))
+            bus.emit(TransferUpdate("down", 2, "u", "b.mp3", 100, 5, "transferring"))
+            bus.emit(TransferUpdate("down", 1, "u", "a.mp3", 100, 100, "done"))
+
+        bridge.run_sync(burst())
+        ui.get(timeout=2)()  # un solo post con todo el lote
+        assert ui.empty()
+        assert sorted((e.id, e.state) for e in out) == [(1, "done"), (2, "transferring")]
+    finally:
+        await asyncio.to_thread(bridge.stop)

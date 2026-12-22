@@ -39,13 +39,16 @@ Prompt sugerido para cada sesión:
 | [x] | T13 | P1 | Escrituras en la BD por lotes (`executemany`) | — |
 | [x] | T14 | P1 | `DbSharesManager.rebuild()` sin doble consulta ni bloqueo largo | — |
 | [x] | T15 | P1 | Caché: tamaño en memoria y expulsión fuera del bucle | — |
-| [ ] | T16 | P1 | GUI: agrupar los `TransferUpdate` en el puente | — |
+| [x] | T16 | P1 | GUI: agrupar los `TransferUpdate` en el puente | — |
 | [ ] | T17 | P2 | Limpieza de `App` y `UploadManager` | T04 |
 | [ ] | T18 | P2 | `db.add_folder` sin carrera | — |
 | [ ] | T19 | P2 | Concentrar los parches de aioslsk en `slsk/_compat.py` | T07 |
 | [ ] | T20 | P2 | Higiene del repositorio | — |
 | [ ] | T21 | P2 | Documentación: separar `PLAN.md` | — |
 | [ ] | T22 | P3 | Un solo flujo de Telegram por archivo (lector compartido) | T15 |
+| [ ] | T23 | P2 | Multi-idioma (es/en): infraestructura `i18n` | T11 |
+| [ ] | T24 | P2 | Multi-idioma: traducir la GUI | T23 |
+| [ ] | T25 | P2 | Multi-idioma: CLI, mensajes del núcleo y selector de idioma | T23 |
 
 ---
 
@@ -579,6 +582,83 @@ except Exception:  # red de seguridad: nunca dejar el slot ocupado
 6. Si el escritor principal se cancela (el par que descargaba se desconecta), los secundarios reciben `error`. Que su subida falle y aioslsk la reintente es aceptable en esta versión.
 
 **Tests:** con `FakeTelegramSource.chunk_delay`, dos lectores simultáneos de la misma clave hacen que `src.stream_calls` tenga **una** entrada y que ambos reciban el contenido completo y correcto (`fake_content`). Si el principal se cancela a mitad, el secundario termina con excepción y no se queda colgado (usa `asyncio.wait_for`). El contador diario solo suma una vez el tamaño.
+
+---
+
+## T23 · Multi-idioma (es/en): infraestructura `i18n` (P2)
+
+> Las fichas T23–T25 forman un bloque. Hoy todo el texto visible está en español, escrito directamente en el código (unas 130 cadenas con acentos solo en `gui/`, más `cli.py` y los `reason` que emite `core.py`). Idiomas de partida: **español (por defecto del proyecto) e inglés**. Debe ser fácil añadir otro más tarde.
+
+**Decisión de diseño (ya tomada).** No se usa `gettext` con `.po/.mo` (obliga a compilar con `msgfmt` y a empaquetar archivos extra en Flatpak y en el ejecutable de Windows). Se usa un módulo propio, solo con la biblioteca estándar, donde **la clave es el texto en español** (como el `msgid` de gettext) y los catálogos son diccionarios de Python dentro del paquete. Así el código sigue siendo legible y el español no necesita catálogo.
+
+**Alcance:** nuevo `tgshare/common/i18n.py`, nuevo paquete `tgshare/common/locales/` (`__init__.py`, `en.py`), `tgshare/client/config.py` (un campo), tests. **Sin cambiar ninguna cadena existente todavía** (eso es T24 y T25).
+
+**Cambios**
+1. `tgshare/common/i18n.py`:
+   ```python
+   def set_language(code: str) -> str: ...   # "auto" | "es" | "en"; devuelve el idioma efectivo
+   def current_language() -> str: ...
+   def _(msg: str, **kw) -> str: ...         # traduce y aplica .format(**kw) solo si hay kw
+   def tn(one: str, other: str, n: int, **kw) -> str: ...   # plural: usa `one` si n == 1; pasa n=n a format
+   def detect_system_language() -> str: ...  # "es" si el idioma del sistema empieza por "es"; "en" en cualquier otro caso
+   def fmt_decimal(x: float, digits: int = 1) -> str: ...   # coma en "es", punto en "en"
+   ```
+   - `set_language("auto")` usa `detect_system_language()`: `locale.getlocale()[0]`, y si es `None`, las variables `LC_ALL`, `LC_MESSAGES`, `LANG`. En Windows también vale `locale.getlocale()`; si no hay nada, `"en"`.
+   - Un código desconocido (p. ej. `"fr"`) cae a `"en"` con un `log.warning`.
+   - Si `msg` no está en el catálogo del idioma activo, se devuelve `msg` tal cual (el español nunca tiene catálogo). Un `KeyError` de `format` **no** debe tumbar la app: captúralo, registra un `log.warning` y devuelve el texto sin formatear.
+   - Cada catálogo es un `dict[str, str]` en `locales/<código>.py` (`CATALOG`), y los plurales se guardan como clave `"uno|otros"`: p. ej. `tn("{n} archivo", "{n} archivos", n)` busca `"{n} archivo|{n} archivos"` y el catálogo inglés lo da como `"{n} file|{n} files"`. Separa por `|` y elige la mitad según `n == 1`.
+2. `_` es el único nombre para la traducción: **no** lo uses como variable desechable (`for _ in ...`, `_e`, `_x = ...`) en los módulos que lo importen. Ya hay muchos `_e`/`_` en el código; si un módulo lo necesita para otra cosa, importa con otro alias: `from ...i18n import _ as tr`.
+3. `Config`: nuevo campo `language: str = "auto"`. Valores válidos: `"auto"`, `"es"`, `"en"`; cualquier otro se trata como `"auto"` en `load_config` (añade la regla a la validación de T11, con su `log.warning`).
+4. **Prohibido llamar a `_()` a nivel de módulo o de clase** (se ejecutaría antes de `set_language`). Las constantes con texto traducible se convierten en funciones o se traducen donde se usan. Documéntalo en la cabecera de `i18n.py`.
+
+**Tests** (nuevo `tests/test_i18n.py`)
+- `set_language("en")`: `_("Cancelar")` da `"Cancel"` (añade esa entrada de ejemplo en `en.py`); con `"es"` devuelve el original; una cadena sin traducción devuelve la original.
+- `_("Hola {user}", user="x")` funciona; con un `{falta}` que no se pasa, no lanza excepción.
+- `tn`: n=1 y n=2 en ambos idiomas.
+- `detect_system_language` con `monkeypatch` de `LANG` (`es_ES.UTF-8` → `es`, `en_US.UTF-8` → `en`, `fr_FR` → `en`, vacío → `en`).
+- `fmt_decimal(1.5)` da `"1,5"` en `es` y `"1.5"` en `en`.
+- `Config`: `language = "klingon"` en el TOML se carga como `"auto"`.
+- **Test de cobertura** (lo más importante, evita traducciones olvidadas o con la clave mal copiada): recorre con `ast` todos los `.py` de `tgshare/` y reúne los literales que son el primer argumento de `_(...)` y los dos primeros de `tn(...)`; comprueba que cada uno existe en `locales/en.py` (los de `tn` como `"uno|otros"`) y que **no hay claves en `en.py` que no se usen en el código** (aviso con `pytest.fail` y lista de las sobrantes). En esta ficha aún no hay usos, así que el test solo exige que no sobren claves salvo las de ejemplo marcadas con un comentario `# ejemplo de los tests`; las fichas T24 y T25 lo irán llenando.
+
+---
+
+## T24 · Multi-idioma: traducir la GUI (P2)
+
+**Alcance:** `tgshare/client/gui/*.py` (todos), `tgshare/common/locales/en.py`, tests. **No** toques lógica, solo cadenas.
+
+**Cambios**
+1. En cada módulo de `gui/`, importa `from ...common.i18n import _, tn` y envuelve **todo texto visible**: títulos, etiquetas, botones, tooltips, entradas de menú, estados de transferencia, toasts y diálogos, y los `reason` que se muestren.
+2. Cadenas con datos: pasa de `f"Ver archivos de {user}"` a `_("Ver archivos de {user}", user=user)`. **La clave es el texto con los marcadores `{nombre}`**, nunca el resultado ya formateado.
+3. Plurales con `tn` (p. ej. «1 archivo» / «N archivos»). Busca los `f"{n} archivo{'s' if ...}"`.
+4. Los tamaños y porcentajes con coma decimal (`.replace(".", ",")` en `gui/models.py` y `gui/widgets.py`, si existe) pasan a `fmt_decimal`.
+5. **No traduzcas:** nombres de archivo, nombres de usuario, nombres de producto («ChiquiSeek», «Telegram», «Soulseek»), mensajes de log, claves de configuración ni identificadores de estado que se compararan con `==` (separa el identificador interno del texto mostrado: si hoy se compara un texto de la interfaz, cambia la comparación al identificador).
+6. Textos largos con saltos de línea (asistente, diálogo de ajustes): una sola clave por párrafo.
+7. Añade todas las claves a `locales/en.py`, **ordenadas por módulo** (comentario `# --- gui/wizard.py ---` y similares). Traducción natural al inglés, no literal. Usa «Soulseek», «Telegram», «share/shared», «upload/download» de forma coherente.
+8. Las cadenas que se usan para **ordenar o filtrar** (por ejemplo, tipos de archivo mostrados en un filtro) deben seguir funcionando: filtra por el valor interno, no por el texto traducido.
+
+**Tests**
+- El test de cobertura de T23 debe pasar (todas las claves usadas existen y no sobran).
+- `tests/test_gui_i18n.py`, **sin importar `gi`**: carga los módulos de `gui/` con `ast` (sin importarlos), y comprueba que ninguna llamada a un constructor de texto de GTK/Adw (`Gtk.Label`, `Gtk.Button`, `Adw.ActionRow`, `set_title`, `set_label`, `set_text`, `set_tooltip_text`, `set_subtitle`) recibe un **literal de cadena con letras** que no venga envuelto en `_()`/`tn()`. Lista de excepciones explícita al principio del test (cadenas vacías, símbolos, nombres de producto).
+- No hay forma práctica de probar la GUI real: compruébalo a mano arrancando con `LANG=en_US.UTF-8` y con `LANG=es_ES.UTF-8` y apúntalo en «Notas» (qué pantallas has mirado).
+
+---
+
+## T25 · Multi-idioma: CLI, mensajes del núcleo y selector de idioma (P2)
+
+**Alcance:** `tgshare/client/cli.py`, `tgshare/client/core.py` (solo los textos que llegan al usuario), `tgshare/client/gui/app.py`, `gui/settings_dialog.py`, `locales/en.py`, tests.
+
+**Cambios**
+1. **Arranque:** en `gui/app.py:main()` y en `cli.py:main()`, justo después de `load_config`, llama a `set_language(cfg.language)`. Añade `--lang es|en` a los dos parsers; si se pasa, tiene prioridad sobre el TOML y **no** se guarda. Variable de entorno `TGSHARE_LANG` con la misma prioridad que `--lang`.
+2. **CLI:** envuelve con `_()`/`tn()` las salidas de `print`, los mensajes de `CliError` y las ayudas de `argparse` (`help=`, `description=`). Los mensajes de log siguen en español.
+3. **Núcleo:** `core.py` emite `reason` en español (p. ej. «sesión caducada o revocada», «Telegram pide esperar N s»). Esos textos se muestran en la GUI: tradúcelos **en el punto donde se crean** con `_()` (el idioma ya está fijado en el arranque). Revisa también los de `slsk/net.py` y `telegram/` que acaben en un evento con texto para el usuario. **No** traduzcas excepciones internas ni logs.
+4. **Selector de idioma** en `gui/settings_dialog.py`: un `Adw.ComboRow` «Idioma» con «Automático», «Español», «English» (los nombres de idioma van **siempre en su propio idioma**, sin `_()`, salvo «Automático»). Guarda en `cfg.language`. Muestra un aviso «El cambio se aplica al reiniciar la aplicación» (con `_()`); no intentes recargar la interfaz en caliente.
+5. Comprueba que `settings_dialog.py` conserva `language` al hacer `replace(cfg, ...)`.
+6. `README.md`: añade una línea sobre el idioma (`--lang`, `TGSHARE_LANG`, ajuste en Preferencias). Ficheros de empaquetado (`.desktop`, `metainfo.xml`): **no los toques**; apunta en «Notas» que traducirlos queda para otra ficha.
+
+**Tests**
+- `tests/test_cli.py`: con `--lang en`, la ayuda de un subcomando y un `CliError` conocido salen en inglés; con `--lang es`, en español. `TGSHARE_LANG=en` equivale a `--lang en`; `--lang` gana a la variable.
+- Test de `core`: con `set_language("en")`, el `reason` de una sesión inválida (ver T08) sale en inglés (usa `FakeTelegramSource.connect_error`).
+- El test de cobertura de T23 sigue en verde con las claves nuevas.
 
 ---
 

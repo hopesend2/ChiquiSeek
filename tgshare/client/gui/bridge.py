@@ -5,6 +5,7 @@ Así no dependemos de integraciones bucle-a-bucle (que cambian entre versiones d
 
 - `submit(coro, ok, err)`: ejecuta una corrutina en el hilo asyncio y entrega el resultado en el hilo de la GUI.
 - `on(bus, EventType, handler)`: los eventos del `EventBus` llegan al `handler` en el hilo de la GUI.
+- `on_coalesced(...)`: como `on`, pero agrupa los eventos de una misma clave (solo llega el último por intervalo).
 
 `post` es la función que ejecuta un callback en el hilo de la GUI (`GLib.idle_add` en la aplicación real;
 en los tests, una cola propia).
@@ -15,7 +16,7 @@ import asyncio
 import concurrent.futures
 import logging
 import threading
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Hashable
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -79,6 +80,47 @@ class AsyncBridge:
                     log.exception("fallo en un manejador de %s", event_type.__name__)
 
             self.post(deliver)
+
+        bus.subscribe(event_type, forward)
+
+    def on_coalesced(self, bus, event_type: type, handler: Callable[[Any], None],
+                     key: Callable[[Any], Hashable], interval: float = 0.15) -> None:
+        """Como `on`, pero con muchos eventos seguidos solo entrega el último de cada `key` por intervalo.
+
+        Un estado terminal sustituye a los progresos anteriores de su clave, así que nunca se pierde.
+        Se entrega con un único `post` por intervalo (no uno por evento) para no saturar la cola de GTK.
+        """
+        lock = threading.Lock()
+        pending: dict[Hashable, Any] = {}
+        scheduled = False
+
+        def deliver(events: list[Any]) -> None:
+            for event in events:
+                try:
+                    handler(event)
+                except Exception:
+                    log.exception("fallo en un manejador de %s", event_type.__name__)
+
+        def flush() -> None:
+            nonlocal scheduled
+            with lock:
+                events = list(pending.values())
+                pending.clear()
+                scheduled = False
+            if events:
+                self.post(lambda: deliver(events))
+
+        def arm() -> None:  # siempre en el hilo asyncio
+            self.loop.call_later(interval, flush)
+
+        def forward(event: Any) -> None:
+            nonlocal scheduled
+            with lock:
+                pending[key(event)] = event
+                need = not scheduled
+                scheduled = True
+            if need:
+                self.loop.call_soon_threadsafe(arm)
 
         bus.subscribe(event_type, forward)
 

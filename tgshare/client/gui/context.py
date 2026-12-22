@@ -53,3 +53,7 @@ class GuiContext:
 
     def on(self, event_type: type, handler: Callable[[Any], None]) -> None:
         self.bridge.on(self.app.bus, event_type, handler)
+
+    def on_coalesced(self, event_type: type, handler: Callable[[Any], None], key: Callable[[Any], Any],
+                     interval: float = 0.15) -> None:
+        self.bridge.on_coalesced(self.app.bus, event_type, handler, key, interval)
