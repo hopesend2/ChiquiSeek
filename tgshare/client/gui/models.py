@@ -4,15 +4,20 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...common.i18n import _, fmt_decimal, tn
 from ..cli import format_duration, format_size
 from ..events import SearchResults, TransferUpdate
-from ..shares.tree import TYPE_FOLDERS, TreeNode
+from ..shares.tree import TreeNode
 
-STATE_TEXT = {
-    "queued_local": "En cola", "connecting": "Conectando…", "queued_remote": "En la cola del otro",
-    "transferring": "Transfiriendo", "done": "Completada", "failed": "Fallida", "cancelled": "Cancelada",
-    "paused": "Pausada", "queued": "En cola",
-}
+
+def state_text(state: str) -> str:
+    """Texto de un estado de transferencia (se traduce al usarlo, no al importar)."""
+    return {
+        "queued_local": _("En cola"), "connecting": _("Conectando…"), "queued_remote": _("En la cola del otro"),
+        "transferring": _("Transfiriendo"), "done": _("Completada"), "failed": _("Fallida"),
+        "cancelled": _("Cancelada"), "paused": _("Pausada"), "queued": _("En cola"),
+    }.get(state, state)
+
 # estado → (icono simbólico, nivel de color); el color nunca es el único canal (sistema visual «papel»)
 STATE_STYLE = {
     "queued_local": ("content-loading-symbolic", "muted"), "queued": ("content-loading-symbolic", "muted"),
@@ -23,7 +28,19 @@ STATE_STYLE = {
 }
 ACTIVE_STATES = {"queued_local", "connecting", "queued_remote", "transferring", "queued"}
 NET_TEXT = {"slsk": "Soulseek"}
-KIND_FILTERS = {"": "Todos", "audio": "Audio", "video": "Vídeo", "document": "Documentos", "photo": "Fotos"}
+
+
+def kind_filters() -> dict[str, str]:
+    """Filtro por tipo de archivo del buscador: valor interno → texto mostrado."""
+    return {"": _("Todos"), "audio": _("Audio"), "video": _("Vídeo"), "document": _("Documentos"),
+            "photo": _("Fotos")}
+
+
+def type_label(kind: str) -> str:
+    """Nombre mostrado de un tipo de archivo (la carpeta del árbol compartido sigue en español)."""
+    return {"document": _("Documentos"), "audio": _("Audio"), "video": _("Vídeo"),
+            "photo": _("Fotos")}.get(kind, kind)
+
 
 
 def format_speed(bps: float) -> str:
@@ -57,13 +74,13 @@ class TransferRow:
             return "100 %"
         if not self.size:
             return "0 %"
-        return f"{min(100.0, self.done * 100 / self.size):.1f} %".replace(".", ",")
+        return fmt_decimal(min(100.0, self.done * 100 / self.size)) + " %"
 
     @property
     def state_text(self) -> str:
-        text = STATE_TEXT.get(self.state, self.state)
+        text = state_text(self.state)
         if self.state == "queued_remote" and self.pos:
-            text += f" (puesto {self.pos})"
+            text += " " + _("(puesto {pos})", pos=self.pos)
         if self.state == "failed" and self.error:
             text += f": {self.error}"
         return text
@@ -105,8 +122,6 @@ class TransferRow:
 
 class TransfersModel:
     """Una fila por transferencia; `apply` devuelve la fila y si es nueva."""
-
-    HEADERS = ["", "Archivo", "Usuario", "Tamaño", "Progreso", "Estado", "Velocidad", "Red"]
 
     def __init__(self) -> None:
         self.rows: dict[tuple[str, int], TransferRow] = {}
@@ -152,8 +167,6 @@ class SearchRow:
 
 class SearchModel:
     """Resultados de una búsqueda (llegan de varios usuarios) con filtros locales."""
-
-    HEADERS = ["Usuario", "Carpeta", "Archivo", "Tamaño", "Duración", "Huecos", "Cola", "Red"]
 
     def __init__(self, tok: str, query: str) -> None:
         self.tok, self.query = tok, query
@@ -208,7 +221,7 @@ def add_to_tree(root: SearchNode, r: SearchRow) -> tuple[tuple[SearchNode, Searc
         created = (root, u)
     f = u.children.get(r.folder)
     if f is None:
-        f = u.children[r.folder] = SearchNode(r.folder or "(sin carpeta)", level=1, user=r.user)
+        f = u.children[r.folder] = SearchNode(r.folder or _("(sin carpeta)"), level=1, user=r.user)
         created = created or (u, f)
     if r.item["id"] in f.children:
         return None, []
@@ -239,8 +252,8 @@ def search_cells(ch: SearchNode) -> list[str]:
         return [ch.name, format_size(ch.item["size"]), format_duration(ch.item.get("dur")),
                 kbps_text(ch.item.get("kbps")), str(ch.slots), str(ch.queue)]
     if ch.level == 0:
-        return [ch.name, f"{ch.n} archivos", "", "", str(ch.slots), str(ch.queue)]
-    return [ch.name, f"{ch.n} archivos", "", "", "", ""]
+        return [ch.name, tn("{n} archivo", "{n} archivos", ch.n), "", "", str(ch.slots), str(ch.queue)]
+    return [ch.name, tn("{n} archivo", "{n} archivos", ch.n), "", "", "", ""]
 
 
 def search_key(node: TreeNode) -> tuple[bool, str]:
@@ -261,7 +274,7 @@ def tree_rows(node: TreeNode) -> list[tuple[TreeNode, list[str]]]:
     for ch in node.sorted_children():
         if ch.is_dir:
             files = count_files(ch)
-            out.append((ch, [ch.name, f"{files} archivos", ""]))
+            out.append((ch, [ch.name, tn("{n} archivo", "{n} archivos", files), ""]))
         else:
             out.append((ch, [ch.name, format_size(ch.item["size"]), format_duration(ch.item.get("dur"))]))
     return out
@@ -281,9 +294,11 @@ def collect_files(node: TreeNode) -> list[dict[str, Any]]:
 # ───────────────────────── selector de chats ─────────────────────────
 
 ALL_TYPES = ("document", "audio", "video", "photo")
-KIND_TEXT = {"group": "Grupo", "supergroup": "Supergrupo", "channel": "Canal", "folder": "Carpeta local"}
-PRIVATE_WARNING = ("Estás a punto de compartir un grupo. Su contenido será visible para cualquier usuario "
-                   "de ChiquiSeek, no solo para los miembros del grupo.")
+
+
+def private_warning() -> str:
+    return _("Estás a punto de compartir un grupo. Su contenido será visible para cualquier usuario "
+             "de ChiquiSeek, no solo para los miembros del grupo.")
 
 
 @dataclass
@@ -317,19 +332,20 @@ class ChatEdit:
 
     @property
     def kind_text(self) -> str:
-        return KIND_TEXT.get(self.kind, self.kind)
+        return {"group": _("Grupo"), "supergroup": _("Supergrupo"), "channel": _("Canal"),
+                "folder": _("Carpeta local")}.get(self.kind, self.kind)
 
     @property
     def tooltip(self) -> str:
         if self.protected:
-            return "Contenido protegido por su administrador: no se puede compartir."
+            return _("Contenido protegido por su administrador: no se puede compartir.")
         if not self.available:
-            return "Ya no perteneces a este chat."
+            return _("Ya no perteneces a este chat.")
         return ""
 
     @property
     def types_text(self) -> str:
-        return ", ".join(TYPE_FOLDERS[t] for t in ALL_TYPES if t in self.types)
+        return ", ".join(type_label(t) for t in ALL_TYPES if t in self.types)
 
     def toggle_type(self, kind: str) -> None:
         cur = set(self.types)
@@ -379,8 +395,6 @@ class WishHitRow:
 
 
 class WishHitsModel:
-    HEADERS = ["Deseo", "Usuario", "Carpeta", "Archivo", "Tamaño"]
-
     def __init__(self) -> None:
         self.rows: list[WishHitRow] = []
 
@@ -494,7 +508,8 @@ class ChatModel:
     def on_own_pm(self, user: str, text: str) -> Conversation:
         c = self._get("pm", user)
         me = self.me
-        c.add(f"[{self._stamp()}] {me or 'yo'}: {text}", ChatMsg("me", self._stamp(), me or "yo", text))
+        who = me or _("yo")
+        c.add(f"[{self._stamp()}] {who}: {text}", ChatMsg("me", self._stamp(), who, text))
         return c
 
     def load_history(self, rows: list[tuple[str, bool, str, str]]) -> None:
@@ -506,14 +521,15 @@ class ChatModel:
         for user, mine, ts, text in rows:
             when = datetime.fromisoformat(ts).astimezone()
             stamp = when.strftime("%H:%M") if when.date() == today else when.strftime("%d/%m %H:%M")
-            who = (self.me or "yo") if mine else user
+            who = (self.me or _("yo")) if mine else user
             c = self._get("pm", user)
             c.add(f"[{stamp}] {who}: {text}", ChatMsg("me" if mine else "other", stamp, who, text))
 
     def on_users(self, room: str, users: list[str]) -> Conversation:
         c = self._get("room", room)
         c.users = sorted(users, key=str.casefold)
-        c.add(f"— Entras en «{room}» ({len(users)} usuarios) —")
+        c.add(tn("— Entras en «{room}» ({n} usuario) —", "— Entras en «{room}» ({n} usuarios) —",
+                  len(users), room=room))
         return c
 
     def on_presence(self, room: str, user: str, joined: bool) -> Conversation:
@@ -524,5 +540,6 @@ class ChatModel:
             c.users = sorted([*c.users, user], key=str.casefold)
         if not joined:
             c.users = [u for u in c.users if u != user]
-        c.add(f"— {user} {'entra en' if joined else 'sale de'} la sala —")
+        c.add(_("— {user} entra en la sala —", user=user) if joined
+              else _("— {user} sale de la sala —", user=user))
         return c

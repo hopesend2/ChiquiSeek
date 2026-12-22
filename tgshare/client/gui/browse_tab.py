@@ -8,6 +8,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
+from ...common.i18n import _, tn  # noqa: E402
 from ..events import BrowseResult  # noqa: E402
 from ..shares.tree import build_tree  # noqa: E402
 from .context import GuiContext  # noqa: E402
@@ -22,11 +23,11 @@ class BrowseTab(Gtk.Box):
         self.ctx, self.show = ctx, show
         self.pending: dict[str, str] = {}
         self.user = ""
-        self.entry = Gtk.Entry(placeholder_text="Nombre de usuario…", hexpand=True)
+        self.entry = Gtk.Entry(placeholder_text=_("Nombre de usuario…"), hexpand=True)
         self.entry.connect("activate", lambda _e: self.open_user(self.entry.get_text().strip()))
-        go = Gtk.Button(label="Explorar", css_classes=["suggested-action"])
+        go = Gtk.Button(label=_("Explorar"), css_classes=["suggested-action"])
         go.connect("clicked", lambda _b: self.open_user(self.entry.get_text().strip()))
-        self.dl = Gtk.Button(label="Descargar selección")
+        self.dl = Gtk.Button(label=_("Descargar selección"))
         self.dl.connect("clicked", lambda _b: self._download(self.table.selected()))
         bar = Gtk.Box(spacing=6)
         for w in (self.entry, go, self.dl):
@@ -35,11 +36,11 @@ class BrowseTab(Gtk.Box):
         self.status = Gtk.Label(xalign=0, css_classes=["dim-label"])
         self.append(self.status)
         self.table = Table(tree=True)
-        self.table.text_col("Nombre", 0, width=480, expand=True)
-        self.table.text_col("Tamaño", 1, width=120, xalign=1.0)
-        self.table.text_col("Duración", 2, width=90, xalign=1.0)
+        self.table.text_col(_("Nombre"), 0, width=480, expand=True)
+        self.table.text_col(_("Tamaño"), 1, width=120, xalign=1.0)
+        self.table.text_col(_("Duración"), 2, width=90, xalign=1.0)
         self.table.on_activate(lambda r: self._download([r]))
-        self.table.set_menu(lambda: [("Descargar", lambda: self._download(self.table.selected()))]
+        self.table.set_menu(lambda: [(_("Descargar"), lambda: self._download(self.table.selected()))]
                             if self.table.selected() else [])
         self.append(self.table.widget)
         ctx.on(BrowseResult, self._on_result)
@@ -50,7 +51,7 @@ class BrowseTab(Gtk.Box):
             return
         self.entry.set_text(user)
         self.show()
-        self.status.set_text(f"Pidiendo la lista de {user}…")
+        self.status.set_text(_("Pidiendo la lista de {user}…", user=user))
 
         def started(tok: str) -> None:
             self.pending[tok] = user
@@ -66,17 +67,19 @@ class BrowseTab(Gtk.Box):
         self.table.set_tree(tree_rows(root))
         n = len(r.items)
         if r.total > n:  # el listado no cabe en el tope de 4 MB del protocolo
-            self.status.set_text(f"{r.user}: solo se muestran {n} de {r.total} archivos (lista demasiado grande). "
-                                 "Usa Buscar para encontrar el resto.")
+            self.status.set_text(_(
+                "{user}: solo se muestran {n} de {total} archivos (lista demasiado grande). "
+                "Usa Buscar para encontrar el resto.", user=r.user, n=n, total=r.total))
         else:
-            self.status.set_text(f"{r.user}: {n} archivos")
+            self.status.set_text(tn("{user}: {n} archivo", "{user}: {n} archivos", n, user=r.user))
 
     def _download(self, rows: list[TreeRow]) -> None:
         items = [it for row in rows for it in collect_files(row.node)]
         if not items or not self.user:
             return
         self.ctx.run(self.ctx.app.download_many(self.user, items),
-                     lambda ids: self.ctx.toast(f"{len(ids)} archivo(s) en cola."))
+                     lambda ids: self.ctx.toast(
+                         tn("{n} archivo en cola.", "{n} archivos en cola.", len(ids))))
 
 
 def _msg(e: BaseException) -> str:

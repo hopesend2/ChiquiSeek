@@ -5,37 +5,43 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
+from ...common.i18n import _
 from ..core import App, IgnoredUser
 from ..slsk.net import LoginRejected as SlskLoginRejected
 from ..telegram.source import BadCode, BadPassword, TelegramUnavailable
 from .bridge import AsyncBridge
 
-SLSK_ERRORS = {
-    "INVALIDPASS": "Contraseña de Soulseek incorrecta (si ese nombre ya existe, tiene otra contraseña).",
-    "INVALIDUSERNAME": "Nombre de usuario no válido para Soulseek.",
-    "INVALIDVERSION": "El servidor de Soulseek rechazó la versión de este cliente.",
-}
+
+def slsk_error(reason: str) -> str:
+    """Texto para un rechazo de acceso de Soulseek (se traduce al usarlo, no al importar)."""
+    if reason == "INVALIDPASS":
+        return _("Contraseña de Soulseek incorrecta (si ese nombre ya existe, tiene otra contraseña).")
+    if reason == "INVALIDUSERNAME":
+        return _("Nombre de usuario no válido para Soulseek.")
+    if reason == "INVALIDVERSION":
+        return _("El servidor de Soulseek rechazó la versión de este cliente.")
+    return _("Soulseek rechazó el acceso ({reason}).", reason=reason)
 
 
 def error_text(exc: BaseException) -> str:
-    """Mensaje en español para mostrar al usuario."""
+    """Mensaje para mostrar al usuario, en el idioma activo."""
     if isinstance(exc, SlskLoginRejected):
-        return SLSK_ERRORS.get(exc.reason, f"Soulseek rechazó el acceso ({exc.reason}).")
+        return slsk_error(exc.reason)
     if isinstance(exc, BadCode):
-        return "Código incorrecto o caducado."
+        return _("Código incorrecto o caducado.")
     if isinstance(exc, BadPassword):
-        return "Contraseña de verificación en dos pasos incorrecta."
+        return _("Contraseña de verificación en dos pasos incorrecta.")
     if isinstance(exc, TelegramUnavailable):
-        return f"Sin conexión con Telegram: {exc}"
+        return _("Sin conexión con Telegram: {error}", error=exc)
     if isinstance(exc, IgnoredUser):
-        return f"Has ignorado a {exc}."
+        return _("Has ignorado a {user}.", user=exc)
     if isinstance(exc, TimeoutError):
-        return "Soulseek no responde."
+        return _("Soulseek no responde.")
     if isinstance(exc, ConnectionError):
-        return "Sin conexión con Soulseek."
+        return _("Sin conexión con Soulseek.")
     if isinstance(exc, OSError):
-        return f"No se pudo conectar: {exc}"
-    return f"Error inesperado: {exc}"
+        return _("No se pudo conectar: {error}", error=exc)
+    return _("Error inesperado: {error}", error=exc)
 
 
 @dataclass

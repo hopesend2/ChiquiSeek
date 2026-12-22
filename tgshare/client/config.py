@@ -37,6 +37,7 @@ class Config:
     slsk_server: str = "server.slsknet.org:2416"  # solo en config.toml, no en la GUI
     ignored_users: list[str] | None = None
     wish_interval_min: int = 30   # cada cuánto se repiten las búsquedas de la lista de deseos (mín. 5)
+    language: str = "auto"        # "auto" (el del sistema) | "es" | "en"
     # api_id/api_hash vienen del blob del build: no se persisten (lo marca solo el código)
     api_builtin: bool = field(default=False, repr=False)
 
@@ -90,6 +91,11 @@ _RANGES: dict[str, tuple[int, int]] = {
 def _coerce(name: str, value, default):
     """Devuelve el valor válido para `name` o `default` si el tipo no encaja (con aviso)."""
     ok = True
+    if name == "language":
+        if value in ("auto", "es", "en"):
+            return value
+        log.warning("config.toml: idioma no válido: %r (se usa 'auto')", value)
+        return default
     if name == "ignored_users":
         ok = value is None or (isinstance(value, list) and all(isinstance(x, str) for x in value))
     elif isinstance(default, bool):

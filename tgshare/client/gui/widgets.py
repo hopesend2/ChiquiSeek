@@ -13,6 +13,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
+from ...common.i18n import _  # noqa: E402
+
 
 class Row(GObject.Object):
     """Envoltorio GObject de un dato Python (necesario para meterlo en un Gio.ListStore)."""
@@ -311,8 +313,8 @@ def attach_user_menu(widget: Gtk.Widget, user: str, browse: Callable[[str], None
     """Clic sobre el nombre de un usuario: ofrece ver sus archivos o enviarle un mensaje privado."""
     click = Gtk.GestureClick(button=0)  # cualquier botón
     click.connect("pressed", lambda g, _n, x, y: popup_menu(
-        widget, [(f"Ver archivos de {user}", lambda: browse(user)),
-                 (f"Mensaje privado a {user}", lambda: pm(user))], x, y))
+        widget, [(_("Ver archivos de {user}", user=user), lambda: browse(user)),
+                 (_("Mensaje privado a {user}", user=user), lambda: pm(user))], x, y))
     widget.add_controller(click)
     widget.set_cursor_from_name("pointer")
 
@@ -324,7 +326,7 @@ def _data(item: Any) -> Any:
 def confirm(parent: Gtk.Window, heading: str, body: str, ok_label: str, on_ok: Callable[[], None],
             destructive: bool = False) -> None:
     dlg = Adw.MessageDialog(transient_for=parent, heading=heading, body=body)
-    dlg.add_response("cancel", "Cancelar")
+    dlg.add_response("cancel", _("Cancelar"))
     dlg.add_response("ok", ok_label)
     dlg.set_response_appearance(
         "ok", Adw.ResponseAppearance.DESTRUCTIVE if destructive else Adw.ResponseAppearance.SUGGESTED)
@@ -371,9 +373,10 @@ def save_file(parent: Gtk.Window, title: str, name: str, on_pick: Callable[[str]
     dlg.save(parent, None, done)
 
 
-SLSK_WARNING = ("Todo lo que compartas —también los canales y grupos de Telegram que elijas— lo podrá ver y "
-                "descargar cualquier usuario de Soulseek. Las transferencias en Soulseek no van cifradas. "
-                "Si el nombre está libre, se crea la cuenta automáticamente.")
+def slsk_warning() -> str:
+    return _("Todo lo que compartas —también los canales y grupos de Telegram que elijas— lo podrá ver y "
+             "descargar cualquier usuario de Soulseek. Las transferencias en Soulseek no van cifradas. "
+             "Si el nombre está libre, se crea la cuenta automáticamente.")
 
 
 def ask_slsk_warning(parent: Gtk.Window, ctx, on_ok: Callable[[], None]) -> None:
@@ -386,6 +389,6 @@ def ask_slsk_warning(parent: Gtk.Window, ctx, on_ok: Callable[[], None]) -> None
             ctx.run(ctx.app.db.set_meta("slsk_warning_seen", "1"))
             on_ok()
 
-        confirm(parent, "Compartir en Soulseek", SLSK_WARNING, "Lo entiendo, continuar", accepted)
+        confirm(parent, _("Compartir en Soulseek"), slsk_warning(), _("Lo entiendo, continuar"), accepted)
 
     ctx.run(ctx.app.db.get_meta("slsk_warning_seen", "0"), decided)

@@ -54,4 +54,5 @@ ignore = ["ASYNC240"]  # stat/exists/unlink sobre archivos locales: coste despre
 "tests/load/*" = ["E501"]
 "tests/gui_smoke.py" = ["E501"]
 "tgshare/client/gui/*" = ["E501"]  # código de construcción de widgets
+"tgshare/common/locales/*" = ["E501"]  # claves y traducciones largas, una por línea
 "tests/*" = ["ASYNC109", "ASYNC110"]  # los helpers de test llevan `timeout` y sondean con sleep

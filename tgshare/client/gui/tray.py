@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
+from ...common.i18n import _
+
 log = logging.getLogger(__name__)
 
 
@@ -31,8 +33,8 @@ class Tray:
         self._icon = pystray.Icon(
             "chiquiseek", make_icon(), "ChiquiSeek",
             menu=pystray.Menu(
-                pystray.MenuItem("Mostrar ChiquiSeek", lambda *_: post(show), default=True),
-                pystray.MenuItem("Salir", lambda *_: post(quit_))))
+                pystray.MenuItem(_("Mostrar ChiquiSeek"), lambda *_: post(show), default=True),
+                pystray.MenuItem(_("Salir"), lambda *_: post(quit_))))
 
     def start(self) -> None:
         self._icon.run_detached()

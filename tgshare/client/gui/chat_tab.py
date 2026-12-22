@@ -9,6 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
+from ...common.i18n import _  # noqa: E402
 from ..events import (  # noqa: E402
     PmReceived,
     RoomListEvent,
@@ -33,7 +34,7 @@ class ChatTab(Gtk.Box):
         # barra lateral: conversaciones + entrar en sala + salas públicas
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=8, margin_bottom=8,
                        margin_start=8, margin_end=8, width_request=230)
-        self.room_entry = Gtk.Entry(placeholder_text="Entrar en una sala…")
+        self.room_entry = Gtk.Entry(placeholder_text=_("Entrar en una sala…"))
         self.room_entry.connect("activate", lambda _e: self._join_typed())
         side.append(self.room_entry)
         self.convs = Gtk.ListBox(css_classes=["navigation-sidebar"], vexpand=True)
@@ -41,12 +42,12 @@ class ChatTab(Gtk.Box):
         side.append(Gtk.ScrolledWindow(child=self.convs, vexpand=True, min_content_height=80))
         # salas públicas: lista integrada (sin ventanas emergentes), como en SoulseekQt
         head_pub = Gtk.Box(spacing=6)
-        head_pub.append(Gtk.Label(label="Salas públicas", xalign=0, hexpand=True, css_classes=["heading"]))
-        refresh = Gtk.Button(icon_name="view-refresh-symbolic", css_classes=["flat"], tooltip_text="Actualizar la lista")
+        head_pub.append(Gtk.Label(label=_("Salas públicas"), xalign=0, hexpand=True, css_classes=["heading"]))
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic", css_classes=["flat"], tooltip_text=_("Actualizar la lista"))
         refresh.connect("clicked", lambda _b: self._refresh_rooms())
         head_pub.append(refresh)
         side.append(head_pub)
-        self.room_filter = Gtk.SearchEntry(placeholder_text="Filtrar salas…")
+        self.room_filter = Gtk.SearchEntry(placeholder_text=_("Filtrar salas…"))
         self.room_filter.connect("search-changed", lambda _e: self._show_rooms())
         side.append(self.room_filter)
         self.rooms_list = Gtk.ListBox(css_classes=["navigation-sidebar"], selection_mode=Gtk.SelectionMode.NONE,
@@ -60,10 +61,10 @@ class ChatTab(Gtk.Box):
         # centro: mensajes
         center = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True, margin_top=8,
                          margin_bottom=8, margin_start=8, margin_end=8)
-        self.title = Gtk.Label(label="Entra en una sala o abre un mensaje privado", xalign=0,
+        self.title = Gtk.Label(label=_("Entra en una sala o abre un mensaje privado"), xalign=0,
                                css_classes=["heading"])
         close = Gtk.Button(icon_name="window-close-symbolic", css_classes=["flat"])
-        close.set_tooltip_text("Cerrar conversación (en un privado, borra su historial)")
+        close.set_tooltip_text(_("Cerrar conversación (en un privado, borra su historial)"))
         close.connect("clicked", lambda _b: self._close_current())
         head = Gtk.Box(spacing=6)
         self.title.set_hexpand(True)
@@ -75,7 +76,7 @@ class ChatTab(Gtk.Box):
         self.scroll = Gtk.ScrolledWindow(child=self.msgs, vexpand=True, hexpand=True)
         self.scroll.add_css_class("chat-view")
         center.append(self.scroll)
-        self.entry = Gtk.Entry(placeholder_text="Escribe un mensaje y pulsa Intro…", sensitive=False)
+        self.entry = Gtk.Entry(placeholder_text=_("Escribe un mensaje y pulsa Intro…"), sensitive=False)
         self.entry.connect("activate", lambda _e: self._send())
         center.append(self.entry)
         self.append(center)
@@ -84,7 +85,7 @@ class ChatTab(Gtk.Box):
         self.users = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         users_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=8, margin_bottom=8, margin_end=8,
                             width_request=170)
-        users_box.append(Gtk.Label(label="En la sala", xalign=0, css_classes=["heading"]))
+        users_box.append(Gtk.Label(label=_("En la sala"), xalign=0, css_classes=["heading"]))
         users_box.append(Gtk.ScrolledWindow(child=self.users, vexpand=True))
         self.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         self.append(users_box)
@@ -152,7 +153,7 @@ class ChatTab(Gtk.Box):
     def _on_pm(self, e: PmReceived) -> None:
         c = self.model.on_pm(e.user, e.text)
         if c.key != self.model.current:
-            self.notify(f"Mensaje privado de {e.user}")
+            self.notify(_("Mensaje privado de {user}", user=e.user))
         self._changed(c)
 
     def _on_status(self, e: SlskStatus) -> None:
@@ -212,7 +213,7 @@ class ChatTab(Gtk.Box):
                 self.convs.append(row)
                 if c.key == self.model.current:
                     self.convs.select_row(row)
-        self.title.set_text(cur.title if cur else "Entra en una sala o abre un mensaje privado")
+        self.title.set_text(cur.title if cur else _("Entra en una sala o abre un mensaje privado"))
         self._render(cur)
         self.entry.set_sensitive(cur is not None and self._connected())
         child = self.users.get_first_child()

@@ -9,6 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
+from ...common.i18n import _  # noqa: E402
 from ..qr import qr_png  # noqa: E402
 from ..telegram.source import NeedPassword  # noqa: E402
 from .context import GuiContext, error_text  # noqa: E402
@@ -22,7 +23,7 @@ class Wizard(Adw.Window):
 
     def __init__(self, parent: Gtk.Window | None, ctx: GuiContext, start: str, on_done: Callable[[], None]):
         super().__init__(transient_for=parent, modal=True, default_width=460, default_height=560,
-                         title="Bienvenido a ChiquiSeek")
+                         title=_("Bienvenido a ChiquiSeek"))
         self.ctx, self.on_done = ctx, on_done
         self.phone = ""
         self._qr_fut = None
@@ -48,7 +49,7 @@ class Wizard(Adw.Window):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=24,
                       margin_start=24, margin_end=24)
         step = STEPS.index(name) + 1 if name in STEPS else 1
-        box.append(Gtk.Label(label=f"Paso {step} de {len(STEPS)}", xalign=0, css_classes=["caption", "dim-label"]))
+        box.append(Gtk.Label(label=_("Paso {step} de {total}", step=step, total=len(STEPS)), xalign=0, css_classes=["caption", "dim-label"]))
         box.append(Gtk.Label(label=title, xalign=0, css_classes=["title-2"]))
         box.append(Gtk.Label(label=text, xalign=0, wrap=True, css_classes=["dim-label"]))
         group = Adw.PreferencesGroup()
@@ -98,20 +99,20 @@ class Wizard(Adw.Window):
         self.api_id = Adw.EntryRow(title="api_id")
         self.api_hash = Adw.PasswordEntryRow(title="api_hash")
         self.api_id.set_text(str(self.ctx.app.cfg.api_id or ""))
-        self._page("api", "Tu acceso a Telegram",
-                   "ChiquiSeek usa tu propia cuenta de Telegram. Crea un api_id y un api_hash en "
-                   "my.telegram.org → «API development tools». Se recomienda una cuenta secundaria: el "
-                   "archivo de sesión da acceso completo a la cuenta.",
-                   [self.api_id, self.api_hash], "Continuar", self._api_next)
+        self._page("api", _("Tu acceso a Telegram"),
+                   _("ChiquiSeek usa tu propia cuenta de Telegram. Crea un api_id y un api_hash en "
+                     "my.telegram.org → «API development tools». Se recomienda una cuenta secundaria: el "
+                     "archivo de sesión da acceso completo a la cuenta."),
+                   [self.api_id, self.api_hash], _("Continuar"), self._api_next)
 
     def _api_next(self) -> None:
         try:
             api_id = int(self.api_id.get_text().strip())
         except ValueError:
-            return show_error(self.errors["api"], "El api_id debe ser un número.")
+            return show_error(self.errors["api"], _("El api_id debe ser un número."))
         api_hash = self.api_hash.get_text().strip()
         if not api_hash:
-            return show_error(self.errors["api"], "Falta el api_hash.")
+            return show_error(self.errors["api"], _("Falta el api_hash."))
         app = self.ctx.app
 
         async def run() -> str:
@@ -122,15 +123,15 @@ class Wizard(Adw.Window):
 
     # ───── 2. código QR (como en Telegram Desktop) ─────
     def _build_qr(self) -> None:
-        box = self._page("qr", "Inicia sesión en Telegram",
-                         "En el móvil abre Telegram → Ajustes → Dispositivos → Vincular dispositivo de escritorio "
-                         "y escanea este código. Se renueva solo.",
-                         [], "Generar un código nuevo", self._start_qr)
+        box = self._page("qr", _("Inicia sesión en Telegram"),
+                         _("En el móvil abre Telegram → Ajustes → Dispositivos → Vincular dispositivo de "
+                           "escritorio y escanea este código. Se renueva solo."),
+                         [], _("Generar un código nuevo"), self._start_qr)
         self.qr_pic = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, halign=Gtk.Align.CENTER,
                                   width_request=260, height_request=260)
         text = box.get_first_child().get_next_sibling().get_next_sibling()
         box.insert_child_after(self.qr_pic, text)
-        phone = Gtk.Button(label="Prefiero usar mi teléfono", css_classes=["flat"], halign=Gtk.Align.CENTER)
+        phone = Gtk.Button(label=_("Prefiero usar mi teléfono"), css_classes=["flat"], halign=Gtk.Align.CENTER)
         phone.connect("clicked", lambda _b: self.go("phone"))
         box.append(phone)
 
@@ -163,24 +164,24 @@ class Wizard(Adw.Window):
 
     # ───── 2b. teléfono (alternativa) ─────
     def _build_phone(self) -> None:
-        self.phone_row = Adw.EntryRow(title="Teléfono con prefijo (+34…)")
-        self._page("phone", "Inicia sesión en Telegram", "Telegram te enviará un código a tu aplicación.",
-                   [self.phone_row], "Enviar código", self._phone_next)
-        back = Gtk.Button(label="Volver al código QR", css_classes=["flat"], halign=Gtk.Align.CENTER)
+        self.phone_row = Adw.EntryRow(title=_("Teléfono con prefijo (+34…)"))
+        self._page("phone", _("Inicia sesión en Telegram"), _("Telegram te enviará un código a tu aplicación."),
+                   [self.phone_row], _("Enviar código"), self._phone_next)
+        back = Gtk.Button(label=_("Volver al código QR"), css_classes=["flat"], halign=Gtk.Align.CENTER)
         back.connect("clicked", lambda _b: self.go("qr"))
         self.stack.get_child_by_name("phone").append(back)
 
     def _phone_next(self) -> None:
         self.phone = self.phone_row.get_text().strip()
         if not self.phone:
-            return show_error(self.errors["phone"], "Escribe tu teléfono.")
+            return show_error(self.errors["phone"], _("Escribe tu teléfono."))
         self._call("phone", self.ctx.app.send_code(self.phone), lambda _r: self.go("code"))
 
     # ───── 3. código ─────
     def _build_code(self) -> None:
-        self.code_row = Adw.EntryRow(title="Código recibido")
-        self._page("code", "Código de verificación", "Escribe el código que te ha llegado a Telegram.",
-                   [self.code_row], "Entrar", self._code_next)
+        self.code_row = Adw.EntryRow(title=_("Código recibido"))
+        self._page("code", _("Código de verificación"), _("Escribe el código que te ha llegado a Telegram."),
+                   [self.code_row], _("Entrar"), self._code_next)
 
     def _code_next(self) -> None:
         code = self.code_row.get_text().strip()
@@ -189,9 +190,9 @@ class Wizard(Adw.Window):
 
     # ───── 4. 2FA ─────
     def _build_password(self) -> None:
-        self.pw_row = Adw.PasswordEntryRow(title="Contraseña de verificación en dos pasos")
-        self._page("password", "Verificación en dos pasos", "Tu cuenta tiene una contraseña adicional.",
-                   [self.pw_row], "Entrar", self._password_next)
+        self.pw_row = Adw.PasswordEntryRow(title=_("Contraseña de verificación en dos pasos"))
+        self._page("password", _("Verificación en dos pasos"), _("Tu cuenta tiene una contraseña adicional."),
+                   [self.pw_row], _("Entrar"), self._password_next)
 
     def _password_next(self) -> None:
         self._call("password", self.ctx.app.sign_in_password(self.pw_row.get_text()),
@@ -200,20 +201,20 @@ class Wizard(Adw.Window):
     # ───── 5. cuenta de Soulseek ─────
     def _build_account(self) -> None:
         cfg = self.ctx.app.cfg
-        self.slsk_user_row = Adw.EntryRow(title="Usuario de Soulseek")
+        self.slsk_user_row = Adw.EntryRow(title=_("Usuario de Soulseek"))
         self.slsk_user_row.set_text(cfg.slsk_username)
-        self.slsk_pw_row = Adw.PasswordEntryRow(title="Contraseña de Soulseek")
-        self._page("account", "Tu cuenta de Soulseek",
-                   "Escribe el usuario y la contraseña con los que entrarás en Soulseek. Si el nombre está libre, "
-                   "se crea la cuenta. La contraseña no se guarda en el disco.",
-                   [self.slsk_user_row, self.slsk_pw_row], "Entrar", self._account_next)
+        self.slsk_pw_row = Adw.PasswordEntryRow(title=_("Contraseña de Soulseek"))
+        self._page("account", _("Tu cuenta de Soulseek"),
+                   _("Escribe el usuario y la contraseña con los que entrarás en Soulseek. Si el nombre está "
+                     "libre, se crea la cuenta. La contraseña no se guarda en el disco."),
+                   [self.slsk_user_row, self.slsk_pw_row], _("Entrar"), self._account_next)
 
     def _account_next(self) -> None:
         app = self.ctx.app
         err = self.errors["account"]
         name, pw = self.slsk_user_row.get_text().strip(), self.slsk_pw_row.get_text()
         if not name or not pw:
-            return show_error(err, "Escribe tu usuario y contraseña de Soulseek.")
+            return show_error(err, _("Escribe tu usuario y contraseña de Soulseek."))
         ask_slsk_warning(self, self.ctx, lambda: self._call("account", app.connect_slsk(name, pw), self._done))
 
     def _done(self, _res: object) -> None:

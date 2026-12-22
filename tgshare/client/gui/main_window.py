@@ -9,6 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
+from ...common.i18n import _, tn  # noqa: E402
 from ..events import SharesChanged, SlskStatus, TelegramStatus  # noqa: E402
 from .browse_tab import BrowseTab  # noqa: E402
 from .chat_tab import ChatTab  # noqa: E402
@@ -21,8 +22,11 @@ from .transfers_tab import TransfersTab  # noqa: E402
 from .wishlist_tab import WishlistTab  # noqa: E402
 from .wizard import Wizard  # noqa: E402
 
-TG_TEXT = {"no_api": "Telegram: sin configurar", "need_login": "Telegram: falta iniciar sesión",
-           "connected": "Telegram: conectado", "offline": "Telegram: sin conexión"}
+
+def tg_text(state: str) -> str:
+    """Texto de la píldora de estado de Telegram (se traduce al usarlo)."""
+    return {"no_api": _("Telegram: sin configurar"), "need_login": _("Telegram: falta iniciar sesión"),
+            "connected": _("Telegram: conectado"), "offline": _("Telegram: sin conexión")}.get(state, state)
 
 
 def ctx_toast(ctx: GuiContext) -> Callable[[str], None]:
@@ -46,23 +50,24 @@ class MainWindow(Adw.ApplicationWindow):
         self.shared = SharedTab(self, ctx)
         self.transfers = TransfersTab(self, ctx, self.browse.open_user, self.chat.open_pm)
         self.wishes = WishlistTab(ctx, ctx_toast(ctx))
-        for name, title, icon, w in [("search", "Buscar", "system-search-symbolic", self.search),
-                                     ("shared", "Compartidos", "folder-symbolic", self.shared),
-                                     ("browse", "Explorar", "avatar-default-symbolic", self.browse),
-                                     ("transfers", "Transferencias", "folder-download-symbolic", self.transfers),
-                                     ("wishes", "Deseos", "starred-symbolic", self.wishes),
-                                     ("chat", "Chat", "user-available-symbolic", self.chat)]:
+        for name, title, icon, w in [("search", _("Buscar"), "system-search-symbolic", self.search),
+                                     ("shared", _("Compartidos"), "folder-symbolic", self.shared),
+                                     ("browse", _("Explorar"), "avatar-default-symbolic", self.browse),
+                                     ("transfers", _("Transferencias"), "folder-download-symbolic",
+                                      self.transfers),
+                                     ("wishes", _("Deseos"), "starred-symbolic", self.wishes),
+                                     ("chat", _("Chat"), "user-available-symbolic", self.chat)]:
             self.stack.add_titled_with_icon(w, name, title, icon)
 
         header = Adw.HeaderBar()
         header.set_title_widget(Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
         menu = Gio.Menu()
-        menu.append("Ajustes", "win.settings")
-        menu.append("Cuenta y Telegram…", "win.wizard")
-        menu.append("Salir", "win.quit")
+        menu.append(_("Ajustes"), "win.settings")
+        menu.append(_("Cuenta y Telegram…"), "win.wizard")
+        menu.append(_("Salir"), "win.quit")
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu))
-        self.slsk_l = StatusPill("Soulseek: desactivado", "warn")
-        self.tg_l = StatusPill(TG_TEXT["no_api"], "warn")
+        self.slsk_l = StatusPill(_("Soulseek: desactivado"), "warn")
+        self.tg_l = StatusPill(tg_text("no_api"), "warn")
         header.pack_end(self.tg_l)
         header.pack_end(self.slsk_l)
         for name, fn in [("settings", lambda *_: SettingsDialog(self, ctx).present()),
@@ -71,7 +76,7 @@ class MainWindow(Adw.ApplicationWindow):
             act.connect("activate", fn)
             self.add_action(act)
 
-        self.files_l = Gtk.Label(label="0 archivos compartidos")
+        self.files_l = Gtk.Label(label=tn("{n} archivo compartido", "{n} archivos compartidos", 0))
         status = Gtk.Box(spacing=18, margin_start=12, margin_end=12, margin_top=4, margin_bottom=4)
         status.add_css_class("status-bar")
         for lbl in (self.files_l,):
@@ -96,7 +101,7 @@ class MainWindow(Adw.ApplicationWindow):
     # ───── estado ─────
     def _set_tg(self, state: str) -> None:
         level = {"connected": "ok", "offline": "err"}.get(state, "warn")
-        self.tg_l.set_state(TG_TEXT.get(state, state), level)
+        self.tg_l.set_state(tg_text(state), level)
 
     def _on_slsk(self, e: SlskStatus | None) -> None:
         """`e` = None: lee el estado actual (los eventos pudieron emitirse antes de crear la ventana)."""
@@ -104,18 +109,19 @@ class MainWindow(Adw.ApplicationWindow):
         if e is None:
             e = SlskStatus(bool(app.slsk and app.slsk.connected), app.slsk.user if app.slsk else None)
         if e.connected:
-            self.slsk_l.set_state(f"Soulseek: {e.user}", "ok")
-            self.slsk_l.set_tooltip_text(f"Conectado a Soulseek como {e.user}")
+            self.slsk_l.set_state(_("Soulseek: {user}", user=e.user), "ok")
+            self.slsk_l.set_tooltip_text(_("Conectado a Soulseek como {user}", user=e.user))
         elif app.cfg.slsk_enabled or e.reason:
-            self.slsk_l.set_state("Soulseek: desconectado" + (f" ({e.reason})" if e.reason else ""), "err")
+            self.slsk_l.set_state(_("Soulseek: desconectado") + (f" ({e.reason})" if e.reason else ""), "err")
         else:
-            self.slsk_l.set_state("Soulseek: desactivado", "warn")
+            self.slsk_l.set_state(_("Soulseek: desactivado"), "warn")
 
     def _count_files(self) -> None:
         async def n() -> int:
             return (await self.ctx.app.status())["files"]
 
-        self.ctx.run(n(), lambda c: self.files_l.set_text(f"{c} archivos compartidos"))
+        self.ctx.run(n(), lambda c: self.files_l.set_text(
+            tn("{n} archivo compartido", "{n} archivos compartidos", c)))
 
     def _on_close(self, _w) -> bool:
         if self._can_hide():
@@ -131,7 +137,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _after_wizard(self) -> None:
         self.shared.refresh()
         self.wishes.refresh()
-        self.ctx.toast("Conectado.")
+        self.ctx.toast(_("Conectado."))
 
     def first_step(self) -> str | None:
         """Primer paso del asistente que falta, o None si solo hay que entrar en la red."""

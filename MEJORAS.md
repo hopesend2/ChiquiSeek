@@ -46,8 +46,8 @@ Prompt sugerido para cada sesión:
 | [x] | T20 | P2 | Higiene del repositorio | — |
 | [x] | T21 | P2 | Documentación: separar `PLAN.md` | — |
 | [ ] | T22 | P3 | Un solo flujo de Telegram por archivo (lector compartido) | T15 |
-| [ ] | T23 | P2 | Multi-idioma (es/en): infraestructura `i18n` | T11 |
-| [ ] | T24 | P2 | Multi-idioma: traducir la GUI | T23 |
+| [x] | T23 | P2 | Multi-idioma (es/en): infraestructura `i18n` | T11 |
+| [x] | T24 | P2 | Multi-idioma: traducir la GUI | T23 |
 | [ ] | T25 | P2 | Multi-idioma: CLI, mensajes del núcleo y selector de idioma | T23 |
 
 ---

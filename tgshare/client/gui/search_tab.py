@@ -10,14 +10,15 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+from ...common.i18n import _, tn  # noqa: E402
 from ..events import SearchResults  # noqa: E402
 from .context import GuiContext  # noqa: E402
 from .models import (  # noqa: E402
-    KIND_FILTERS,
     SearchModel,
     SearchNode,
     add_to_tree,
     collect_files,
+    kind_filters,
     search_cells,
     search_key,
     search_rows,
@@ -28,8 +29,12 @@ MB = 1024 * 1024
 # Soulseek no avisa de cuándo termina una búsqueda (los usuarios van contestando): pasado este tiempo se da por
 # «terminada», pero los resultados tardíos siguen entrando.
 SEARCH_WINDOW = 30.0
-SIZE_FILTERS = [("Cualquier tamaño", 0), ("≥ 1 MB", MB), ("≥ 10 MB", 10 * MB), ("≥ 100 MB", 100 * MB),
-                ("≥ 1 GB", 1024 * MB)]
+
+
+def size_filters() -> list[tuple[str, int]]:
+    """Filtros de tamaño mínimo: (texto mostrado, bytes)."""
+    return [(_("Cualquier tamaño"), 0), ("≥ 1 MB", MB), ("≥ 10 MB", 10 * MB), ("≥ 100 MB", 100 * MB),
+            ("≥ 1 GB", 1024 * MB)]
 
 
 class SearchView(Gtk.Box):
@@ -41,13 +46,15 @@ class SearchView(Gtk.Box):
         self.root = SearchNode("", level=-1)
         self._pending = []
         filters = Gtk.Box(spacing=6, margin_start=4, margin_end=4, margin_top=4)
-        self.size_dd = Gtk.DropDown.new_from_strings([n for n, _ in SIZE_FILTERS])
-        self.kind_dd = Gtk.DropDown.new_from_strings(list(KIND_FILTERS.values()))
+        self._sizes = size_filters()
+        self._kinds = kind_filters()
+        self.size_dd = Gtk.DropDown.new_from_strings([text for text, _bytes in self._sizes])
+        self.kind_dd = Gtk.DropDown.new_from_strings(list(self._kinds.values()))
         self.size_dd.connect("notify::selected", lambda *_: self._filters_changed())
         self.kind_dd.connect("notify::selected", lambda *_: self._filters_changed())
         filters.append(self.size_dd)
         filters.append(self.kind_dd)
-        self.progress = Gtk.ProgressBar(hexpand=True, valign=Gtk.Align.CENTER, show_text=True, text="Buscando…")
+        self.progress = Gtk.ProgressBar(hexpand=True, valign=Gtk.Align.CENTER, show_text=True, text=_("Buscando…"))
         filters.append(self.progress)
         self.count = Gtk.Label(xalign=1, css_classes=["dim-label"])
         filters.append(self.count)
@@ -58,8 +65,10 @@ class SearchView(Gtk.Box):
 
         # persistent + autoexpand: todo nace desplegado y los resultados nuevos se insertan sin tocar lo que ya hay
         self.table = Table(tree=True, children_fn=search_rows, persistent=True, autoexpand=True)
-        for i, (h, w, x) in enumerate([("Usuario / carpeta / archivo", 520, 0.0), ("Tamaño", 100, 1.0), ("Duración", 80, 1.0), ("Bitrate", 80, 1.0),
-                        ("Huecos", 70, 1.0), ("Cola", 60, 1.0)]):
+        columns = [(_("Usuario / carpeta / archivo"), 520, 0.0), (_("Tamaño"), 100, 1.0),
+                   (_("Duración"), 80, 1.0), (_("Bitrate"), 80, 1.0), (_("Huecos"), 70, 1.0),
+                   (_("Cola"), 60, 1.0)]
+        for i, (h, w, x) in enumerate(columns):
             self.table.text_col(h, i, width=w, expand=(i == 0), xalign=x)
         self.table.on_activate(lambda r: tab.download([r]), toggle_dirs=True)
         self.table.set_menu(self._menu)
@@ -79,16 +88,16 @@ class SearchView(Gtk.Box):
         self.page.set_loading(elapsed < SEARCH_WINDOW)
         if elapsed < SEARCH_WINDOW:
             self.progress.set_fraction(elapsed / SEARCH_WINDOW)
-            self.progress.set_text(f"Buscando… {int(SEARCH_WINDOW - elapsed) + 1} s")
+            self.progress.set_text(_("Buscando… {s} s", s=int(SEARCH_WINDOW - elapsed) + 1))
             return GLib.SOURCE_CONTINUE
         self.progress.set_fraction(1.0)
-        self.progress.set_text("Búsqueda terminada")
+        self.progress.set_text(_("Búsqueda terminada"))
         self._timer = 0
         return GLib.SOURCE_REMOVE
 
     def _filters_changed(self) -> None:
-        self.model.min_size = SIZE_FILTERS[self.size_dd.get_selected()][1]
-        self.model.kind = list(KIND_FILTERS)[self.kind_dd.get_selected()]
+        self.model.min_size = self._sizes[self.size_dd.get_selected()][1]
+        self.model.kind = list(self._kinds)[self.kind_dd.get_selected()]
         self.rebuild()
 
     def add(self, r: SearchResults) -> None:
@@ -135,17 +144,18 @@ class SearchView(Gtk.Box):
     def _count(self) -> None:
         vis = self.model.visible()
         users = len({r.user.casefold() for r in vis})
-        self.count.set_text(f"{len(vis)} de {len(self.model.rows)} archivos · {users} usuarios")
+        self.count.set_text(_("{shown} de {total} archivos · {users} usuarios",
+                                shown=len(vis), total=len(self.model.rows), users=users))
 
     def _menu(self) -> list[tuple[str, Callable[[], None]]]:
         rows = self.table.selected()
         if not rows:
             return []
         user = rows[0].node.user
-        return [("Descargar", lambda: self.tab.download(rows)),
-                (f"Explorar a {user}", lambda: self.tab.browse_user(user)),
-                (f"Mensaje privado a {user}", lambda: self.tab.open_pm(user)),
-                (f"Ignorar a {user}", lambda: self.tab.ignore(user))]
+        return [(_("Descargar"), lambda: self.tab.download(rows)),
+                (_("Explorar a {user}", user=user), lambda: self.tab.browse_user(user)),
+                (_("Mensaje privado a {user}", user=user), lambda: self.tab.open_pm(user)),
+                (_("Ignorar a {user}", user=user), lambda: self.tab.ignore(user))]
 
 
 class SearchTab(Gtk.Box):
@@ -155,9 +165,9 @@ class SearchTab(Gtk.Box):
                          margin_start=8, margin_end=8)
         self.window, self.ctx, self.browse_user, self.open_pm = window, ctx, browse_user, open_pm
         self.views: dict[str, SearchView] = {}
-        self.entry = Gtk.SearchEntry(placeholder_text="Buscar archivos en Soulseek…", hexpand=True)
+        self.entry = Gtk.SearchEntry(placeholder_text=_("Buscar archivos en Soulseek…"), hexpand=True)
         self.entry.connect("activate", lambda _e: self.search())
-        go = Gtk.Button(label="Buscar", css_classes=["suggested-action"])
+        go = Gtk.Button(label=_("Buscar"), css_classes=["suggested-action"])
         go.connect("clicked", lambda _b: self.search())
         bar = Gtk.Box(spacing=6)
         bar.append(self.entry)
@@ -168,7 +178,7 @@ class SearchTab(Gtk.Box):
         self.append(Adw.TabBar(view=self.tabs, autohide=False))
         self.append(self.tabs)
         self.tabs.set_vexpand(True)
-        self.hint = Gtk.Label(label="Escribe algo y pulsa Intro. Cada búsqueda abre su propia pestaña.",
+        self.hint = Gtk.Label(label=_("Escribe algo y pulsa Intro. Cada búsqueda abre su propia pestaña."),
                               css_classes=["dim-label"], vexpand=True)
         self.append(self.hint)
         ctx.on(SearchResults, self._on_results)
@@ -208,10 +218,13 @@ class SearchTab(Gtk.Box):
                 by_user.setdefault(it["_user"], {})[it["id"]] = it
         for user, items in by_user.items():
             self.ctx.run(self.ctx.app.download_many(user, list(items.values())),
-                         lambda ids, u=user: self.ctx.toast(f"{len(ids)} archivo(s) de {u} en cola."))
+                         lambda ids, u=user: self.ctx.toast(
+                             tn("{n} archivo de {user} en cola.", "{n} archivos de {user} en cola.",
+                                len(ids), user=u)))
 
     def ignore(self, user: str) -> None:
-        confirm(self.window, f"¿Ignorar a {user}?", "No verás sus resultados ni podrás descargar de él. "
-                "Puedes quitarlo en Ajustes.", "Ignorar",
-                lambda: self.ctx.run(self.ctx.app.set_ignored(user), lambda _r: self.ctx.toast(f"{user} ignorado.")),
+        confirm(self.window, _("¿Ignorar a {user}?", user=user),
+                _("No verás sus resultados ni podrás descargar de él. Puedes quitarlo en Ajustes."), _("Ignorar"),
+                lambda: self.ctx.run(self.ctx.app.set_ignored(user),
+                                     lambda _r: self.ctx.toast(_("{user} ignorado.", user=user))),
                 destructive=True)

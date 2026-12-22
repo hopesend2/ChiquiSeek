@@ -8,6 +8,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, Gtk  # noqa: E402
 
+from ...common.i18n import _  # noqa: E402
 from ..events import TransferUpdate  # noqa: E402
 from .context import GuiContext  # noqa: E402
 from .models import TransferRow, TransfersModel  # noqa: E402
@@ -66,36 +67,36 @@ class TransfersTab(Gtk.Box):
             return b
 
         bar = Gtk.Box(spacing=6)
-        for label, fn in [("Pausar", lambda: self._act("pause", lambda r: r.can_pause)),
-                          ("Reanudar", lambda: self._act("resume", lambda r: r.can_resume)),
-                          ("Cancelar", lambda: self._act("cancel", lambda r: r.can_cancel)),
-                          ("Abrir carpeta", self._open_folder), ("Quitar", self._remove_selected),
-                          ("Limpiar terminadas", self._clear)]:
+        for label, fn in [(_("Pausar"), lambda: self._act("pause", lambda r: r.can_pause)),
+                          (_("Reanudar"), lambda: self._act("resume", lambda r: r.can_resume)),
+                          (_("Cancelar"), lambda: self._act("cancel", lambda r: r.can_cancel)),
+                          (_("Abrir carpeta"), self._open_folder), (_("Quitar"), self._remove_selected),
+                          (_("Limpiar terminadas"), self._clear)]:
             bar.append(btn(label, fn))
         self.append(bar)
 
         self.table = Table()
-        for i, (h, w, x) in enumerate([("", 30, 0.5), ("Archivo", 360, 0.0), ("Usuario", 110, 0.0),
-                                       ("Tamaño", 90, 1.0)]):
+        for i, (h, w, x) in enumerate([("", 30, 0.5), (_("Archivo"), 360, 0.0), (_("Usuario"), 110, 0.0),
+                                       (_("Tamaño"), 90, 1.0)]):
             self.table.text_col(h, i, width=w, expand=(i == 1), xalign=x)
-        self.table.widget_col("Progreso", _progress_setup, _progress_bind, width=150)
-        self.table.widget_col("Estado", _state_setup, _state_bind, width=240)
-        self.table.text_col("Velocidad", 6, width=100, xalign=1.0)
-        self.table.text_col("Red", 7, width=90)
+        self.table.widget_col(_("Progreso"), _progress_setup, _progress_bind, width=150)
+        self.table.widget_col(_("Estado"), _state_setup, _state_bind, width=240)
+        self.table.text_col(_("Velocidad"), 6, width=100, xalign=1.0)
+        self.table.text_col(_("Red"), 7, width=90)
         self.table.set_menu(self._menu)
         self.append(self.table.widget)
         ctx.on_coalesced(TransferUpdate, self._on_update, key=lambda e: (e.direction, e.id))
 
     def _menu(self) -> list:
-        entries = [("Pausar", lambda: self._act("pause", lambda r: r.can_pause)),
-                   ("Reanudar", lambda: self._act("resume", lambda r: r.can_resume)),
-                   ("Cancelar", lambda: self._act("cancel", lambda r: r.can_cancel)),
-                   ("Abrir carpeta", self._open_folder)]
+        entries = [(_("Pausar"), lambda: self._act("pause", lambda r: r.can_pause)),
+                   (_("Reanudar"), lambda: self._act("resume", lambda r: r.can_resume)),
+                   (_("Cancelar"), lambda: self._act("cancel", lambda r: r.can_cancel)),
+                   (_("Abrir carpeta"), self._open_folder)]
         rows = self.table.selected()
         if rows and rows[0].net == "slsk" and rows[0].peer:
             user = rows[0].peer
-            entries += [(f"Ver archivos de {user}", lambda: self.browse_user(user)),
-                        (f"Mensaje privado a {user}", lambda: self.open_pm(user))]
+            entries += [(_("Ver archivos de {user}", user=user), lambda: self.browse_user(user)),
+                        (_("Mensaje privado a {user}", user=user), lambda: self.open_pm(user))]
         return entries
 
     def _on_update(self, u: TransferUpdate) -> None:
