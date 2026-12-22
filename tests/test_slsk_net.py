@@ -233,6 +233,15 @@ async def test_stop_closes_client_and_reports(env):
     assert clients[0].stopped and of(seen, SlskStatus)[-1] == SlskStatus(False, None, "desconectado")
 
 
+async def test_stop_waits_for_the_polling_task(env):
+    net, *_ = env
+    await net.start("ana", "pw")
+    task = net._queue_task
+    assert task is not None and not task.done()
+    await net.stop()
+    assert task.done() and net._queue_task is None
+
+
 async def test_default_factory_wires_our_managers(env, tmp_path):
     from tgshare.client.slsk.shares import DbSharesManager
     from tgshare.client.slsk.transfers import TgTransferManager

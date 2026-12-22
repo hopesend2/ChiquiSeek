@@ -23,7 +23,13 @@ from .shares.live_sync import LiveSync
 from .shares.local_indexer import LocalIndexer
 from .shares.tree import ShareTree
 from .slsk.net import SlskNet
-from .telegram.source import NeedPassword, TelegramSource, TelegramUnavailable
+from .telegram.source import (
+    FloodWait,
+    NeedPassword,
+    SessionInvalid,
+    TelegramSource,
+    TelegramUnavailable,
+)
 from .transfers.cache import FileCache
 from .transfers.streamer import Streamer
 from .transfers.uploads import UploadManager
@@ -101,6 +107,7 @@ class App:
 
     def set_api(self, api_id: int, api_hash: str) -> None:
         self.cfg.api_id, self.cfg.api_hash = api_id, api_hash
+        self.cfg.api_builtin = False
         save_config(self.paths, self.cfg)
 
     async def connect_telegram(self) -> str:
@@ -121,22 +128,38 @@ class App:
                 await self._tg_ready()
             else:
                 self._set_tg("need_login")
+        except SessionInvalid as e:
+            log.warning("sesión de Telegram no válida (%s): hay que volver a iniciar sesión", e)
+            self._set_tg("need_login", "sesión caducada o revocada")
+        except FloodWait as e:
+            self._set_tg("offline", f"Telegram pide esperar {e.seconds} s")
+            self._schedule_tg_retry(first_delay=e.seconds + 1)
         except TelegramUnavailable as e:
             self._set_tg("offline", str(e))
             self._schedule_tg_retry()
+        except Exception as e:
+            log.exception("error inesperado al conectar con Telegram")
+            self._set_tg("offline", f"{type(e).__name__}: {e}")
+            self._schedule_tg_retry()
         return self.tg_state
 
-    def _schedule_tg_retry(self) -> None:
-        """Sin conexión con Telegram: reintenta con espera creciente hasta conectar."""
+    def _schedule_tg_retry(self, first_delay: float | None = None) -> None:
+        """Sin conexión con Telegram: reintenta con espera creciente hasta conectar.
+        `first_delay` fija la primera espera (p. ej. la que pide un FloodWait)."""
         if self._retry_task is not None and not self._retry_task.done():
             return
 
         async def loop() -> None:
             delay, top = self._tg_retry
+            wait = delay if first_delay is None else first_delay
             while self.tg_state == "offline":
-                await asyncio.sleep(delay)
+                await asyncio.sleep(wait)
                 delay = min(delay * 2, top)
-                await self.connect_telegram()
+                wait = delay
+                try:
+                    await self.connect_telegram()
+                except Exception:
+                    log.exception("fallo en el reintento de conexión con Telegram")
 
         self._retry_task = spawn(loop(), name="reintento de Telegram", owner=self._tasks)
 
@@ -171,6 +194,14 @@ class App:
         self._set_tg("connected")
         try:
             await self.indexer.refresh_chats()
+        except SessionInvalid as e:
+            log.warning("sesión de Telegram no válida (%s): hay que volver a iniciar sesión", e)
+            self._set_tg("need_login", "sesión caducada o revocada")
+            return
+        except FloodWait as e:
+            self._set_tg("offline", f"Telegram pide esperar {e.seconds} s")
+            self._schedule_tg_retry(first_delay=e.seconds + 1)
+            return
         except TelegramUnavailable as e:
             self._set_tg("offline", str(e))
             self._schedule_tg_retry()

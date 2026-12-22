@@ -186,12 +186,14 @@ class SlskNet:
         task, self._queue_task = self._queue_task, None
         if task is not None:
             task.cancel()
+            await asyncio.gather(task, return_exceptions=True)  # que no siga usando un cliente ya parado
         client, self.client = self.client, None
         if client is not None:
             await client.stop()
         self.user = None
         self._by_n.clear()
         self._n_of.clear()
+        self._dl_seen.clear()
         self.bus.emit(SlskStatus(False, None, "desconectado"))
 
     async def _poll_queue_places(self) -> None:

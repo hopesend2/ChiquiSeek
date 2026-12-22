@@ -24,6 +24,10 @@ class BadPassword(Exception):
     """Contraseña 2FA incorrecta."""
 
 
+class SessionInvalid(Exception):
+    """La sesión guardada ya no vale (revocada, caducada, cuenta borrada): hay que volver a iniciar sesión."""
+
+
 class FileGone(Exception):
     """El mensaje o su archivo ya no existe (o no es accesible)."""
 

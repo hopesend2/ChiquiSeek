@@ -73,6 +73,7 @@ async def cmd_tg_login(paths: Paths, cfg: Config, factory: SourceFactory, use_ph
         cfg.api_hash = ask("api_hash: ", secret=True)
         if not cfg.api_hash:
             raise CliError("api_hash vacío")
+        cfg.api_builtin = False
         save_config(paths, cfg)
     print("AVISO: telegram.session da acceso completo a tu cuenta; no la compartas. "
           "Se recomienda usar una cuenta secundaria.")

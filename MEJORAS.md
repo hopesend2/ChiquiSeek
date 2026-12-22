@@ -28,11 +28,11 @@ Prompt sugerido para cada sesión:
 | [x] | T02 | P0 | El trazado no registra bytes ni valores devueltos | — |
 | [x] | T03 | P0 | `application_id` estable con `--data-dir` | — |
 | [x] | T04 | P0 | Helper `spawn()`: tareas con referencia y errores registrados | — |
-| [ ] | T05 | P0 | `SlskNet.stop()` espera a la tarea de sondeo | — |
-| [ ] | T06 | P0 | FloodWait y FileReferenceExpired durante el streaming | — |
-| [ ] | T07 | P0 | Red de seguridad en `TgTransferManager._upload_file` | — |
-| [ ] | T08 | P0 | Errores de conexión o sesión de Telegram no tumban la app | — |
-| [ ] | T09 | P0 | Las credenciales incluidas en el build no se guardan en `config.toml` | — |
+| [x] | T05 | P0 | `SlskNet.stop()` espera a la tarea de sondeo | — |
+| [x] | T06 | P0 | FloodWait y FileReferenceExpired durante el streaming | — |
+| [x] | T07 | P0 | Red de seguridad en `TgTransferManager._upload_file` | — |
+| [x] | T08 | P0 | Errores de conexión o sesión de Telegram no tumban la app | — |
+| [x] | T09 | P0 | Las credenciales incluidas en el build no se guardan en `config.toml` | — |
 | [ ] | T10 | P1 | Silenciar el ruido conocido de aioslsk en `errores.log` | T01 |
 | [ ] | T11 | P1 | Validar `config.toml` al cargarlo | T09 |
 | [ ] | T12 | P1 | CI de tests y lint, y arreglar los avisos de ruff | — |

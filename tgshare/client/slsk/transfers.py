@@ -245,6 +245,11 @@ class TgTransferManager(TransferManager):
             except PeerConnectionError:
                 log.debug("failed to send PeerUploadFailed message (possibly peer went offline)")
 
+        except Exception:  # red de seguridad: un error imprevisto nunca debe dejar el slot ocupado
+            log.exception("subida: error inesperado | %s", _summary(transfer, handle, t_start, cached, size))
+            await transfer.state.fail()
+            await connection.disconnect(CloseReason.REQUESTED)
+
         else:
             await connection.receive_until_eof(raise_exception=False)
             if transfer.is_transfered():

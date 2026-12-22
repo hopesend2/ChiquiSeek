@@ -11,7 +11,7 @@ from tgshare.client.db import Database
 from tgshare.client.events import SharesChanged, TelegramStatus
 from tgshare.client.shares.indexer import Indexer
 from tgshare.client.telegram.fake_source import FakeTelegramSource, make_file
-from tgshare.client.telegram.source import TgChat
+from tgshare.client.telegram.source import FloodWait, SessionInvalid, TelegramUnavailable, TgChat
 
 OLD = TgChat(-500, "Familia", "group", False, 4, migrated_to=-1009)
 NEW = TgChat(-1009, "Familia", "supergroup", False, 4)
@@ -71,5 +71,68 @@ async def test_telegram_reintenta_hasta_conectar(tmp_path):
                 break
             await asyncio.sleep(0.05)
         assert app.tg_state == "connected" and states[0] == "offline"
+    finally:
+        await app.stop()
+
+
+async def _app_con_error(tmp_path, error, retry=(0.02, 0.05)):
+    src = FakeTelegramSource([CHAT], [], authorized=True)
+    src.connect_error = error
+    app = App(Paths(tmp_path / "a"), Config(api_id=1, api_hash="h"), lambda *_: src, tg_retry=retry)
+    return app, src
+
+
+async def test_sesion_invalida_pide_iniciar_sesion_sin_tumbar_el_arranque(tmp_path):
+    app, _src = await _app_con_error(tmp_path, SessionInvalid("AuthKeyUnregisteredError"))
+    await app.start()  # no lanza
+    try:
+        assert app.tg_state == "need_login"
+        assert app._retry_task is None  # no tiene sentido reintentar con una sesión muerta
+    finally:
+        await app.stop()
+
+
+async def test_error_inesperado_deja_offline_y_se_recupera(tmp_path):
+    app, src = await _app_con_error(tmp_path, RuntimeError("boom"))
+    await app.start()  # no lanza
+    try:
+        assert app.tg_state == "offline"
+        assert app._retry_task is not None and not app._retry_task.done()
+        src.connect_error = None
+        for _ in range(100):
+            if app.tg_state == "connected":
+                break
+            await asyncio.sleep(0.05)
+        assert app.tg_state == "connected"
+    finally:
+        await app.stop()
+
+
+async def test_floodwait_al_conectar_queda_offline_con_el_motivo(tmp_path):
+    app, _src = await _app_con_error(tmp_path, FloodWait(1))
+    states: list[TelegramStatus] = []
+    app.bus.subscribe(TelegramStatus, states.append)
+    await app.start()
+    try:
+        assert app.tg_state == "offline"
+        assert "esperar" in (states[-1].reason or "")
+    finally:
+        await app.stop()
+
+
+async def test_el_bucle_de_reintento_sobrevive_a_un_error_inesperado(tmp_path):
+    app, src = await _app_con_error(tmp_path, TelegramUnavailable("sin red"))
+    await app.start()
+    try:
+        assert app.tg_state == "offline"
+        src.connect_error = RuntimeError("fallo raro")  # a partir de ahora el error no es el esperado
+        await asyncio.sleep(0.15)
+        assert app._retry_task is not None and not app._retry_task.done()
+        src.connect_error = None
+        for _ in range(100):
+            if app.tg_state == "connected":
+                break
+            await asyncio.sleep(0.05)
+        assert app.tg_state == "connected"
     finally:
         await app.stop()

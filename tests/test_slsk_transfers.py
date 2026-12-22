@@ -181,6 +181,21 @@ async def test_file_gone_is_file_not_shared(env):
     mgr._network.send_peer_messages.assert_awaited()
 
 
+async def test_unexpected_error_frees_the_slot(env):
+    """Un error no previsto (p. ej. un RPCError de Telethon) marca el fallo y desconecta."""
+    _db, src, _st, _up, mgr, _l, _p = env
+
+    async def broken(_chat, _msg, _offset):
+        raise RuntimeError("error raro de Telegram")
+        yield b""  # pragma: no cover
+
+    src.open_stream = broken
+    conn, tr = FakeConn(), FakeTransfer("tg://1")
+    await mgr._upload_file(tr, conn)
+    assert tr.final()[-1] == "fail" and tr.state.calls[-1] == ("fail", (), {})
+    assert conn.disconnected
+
+
 async def test_local_file_uses_original_path(env):
     *_, mgr, _l, tmp = env
     f = tmp / "local.bin"

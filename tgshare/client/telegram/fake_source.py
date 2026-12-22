@@ -55,6 +55,7 @@ class FakeTelegramSource:
         self.phone, self.code, self.password = phone, code, password
         self.connected = False
         self.available = True  # False => connect() lanza TelegramUnavailable
+        self.connect_error: Exception | None = None  # si se pone, connect() lo lanza (tras `available`)
         self.gone: set[tuple[int, int]] = set()
         self.qr_refreshes = 1   # cuántos QR se muestran antes de que el usuario escanee
         self.qr_delay = 0.0
@@ -71,6 +72,8 @@ class FakeTelegramSource:
     async def connect(self) -> None:
         if not self.available:
             raise TelegramUnavailable("sin conexión (simulado)")
+        if self.connect_error is not None:
+            raise self.connect_error
         self.connected = True
 
     async def is_authorized(self) -> bool:

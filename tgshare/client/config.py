@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import tomllib
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import platformdirs
@@ -35,6 +35,8 @@ class Config:
     slsk_server: str = "server.slsknet.org:2416"  # solo en config.toml, no en la GUI
     ignored_users: list[str] | None = None
     wish_interval_min: int = 30   # cada cuánto se repiten las búsquedas de la lista de deseos (mín. 5)
+    # api_id/api_hash vienen del blob del build: no se persisten (lo marca solo el código)
+    api_builtin: bool = field(default=False, repr=False)
 
 
 class Paths:
@@ -77,18 +79,20 @@ def load_config(paths: Paths) -> Config:
     if paths.config.exists():
         data = tomllib.loads(paths.config.read_text(encoding="utf-8"))
         for f in fields(Config):
-            if f.name in data:
+            if f.name != "api_builtin" and f.name in data:
                 setattr(cfg, f.name, data[f.name])
     if not cfg.api_id or not cfg.api_hash:  # credenciales incluidas en el build, si las hay
         from .builtin_api import builtin_api
         if (b := builtin_api()) is not None:
             cfg.api_id, cfg.api_hash = b
+            cfg.api_builtin = True
     return cfg
 
 
 def save_config(paths: Paths, cfg: Config) -> None:
     paths.data_dir.mkdir(parents=True, exist_ok=True)
-    data = {k: v for k, v in asdict(cfg).items() if v is not None}  # TOML no tiene null
+    skip = {"api_builtin"} | ({"api_id", "api_hash"} if cfg.api_builtin else set())
+    data = {k: v for k, v in asdict(cfg).items() if v is not None and k not in skip}  # TOML no tiene null
     tmp = paths.config.with_suffix(".toml.tmp")
     tmp.write_text(tomli_w.dumps(data), encoding="utf-8")
     try:

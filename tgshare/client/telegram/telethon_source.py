@@ -5,8 +5,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from .source import (
     FloodWait,
     NeedPassword,
     NewFileCallback,
+    SessionInvalid,
     TelegramUnavailable,
     TgChat,
     TgFile,
@@ -33,6 +35,7 @@ REQ = 512 * 1024  # tamaño de petición MTProto; los offsets deben ir alineados
 PREFETCH_CHUNKS = 8      # lectura anticipada: ~4 MB de buffer entre Telegram y el envío
 CHUNK_TIMEOUT = 25.0     # sin recibir un trozo durante tanto → se reabre el flujo (conexión colgada)
 MAX_REOPENS = 4          # reaperturas seguidas sin progreso antes de rendirse
+SHORT_FLOOD = 30         # FloodWait hasta tanto: se espera y se reabre; más largo: se propaga
 
 FILTERS = {
     "document": T.InputMessagesFilterDocument,
@@ -40,6 +43,25 @@ FILTERS = {
     "video": T.InputMessagesFilterVideo,
     "photo": T.InputMessagesFilterPhotos,
 }
+
+
+_SESSION_ERRORS = (errors.AuthKeyUnregisteredError, errors.SessionRevokedError, errors.SessionExpiredError,
+                   errors.UserDeactivatedError, errors.AuthKeyDuplicatedError)
+
+
+@contextlib.contextmanager
+def _translate() -> Iterator[None]:
+    """Errores de Telethon → los de la interfaz `TelegramSource`, que sí sabe tratar el resto de la app."""
+    try:
+        yield
+    except _SESSION_ERRORS as e:
+        raise SessionInvalid(type(e).__name__) from e
+    except errors.FloodWaitError as e:
+        raise FloodWait(e.seconds) from e
+    except errors.RPCError as e:
+        raise TelegramUnavailable(f"{type(e).__name__}: {e}") from e
+    except (OSError, ConnectionError) as e:  # TimeoutError es un OSError
+        raise TelegramUnavailable(str(e)) from e
 
 
 def chat_kind(entity: Any) -> str:
@@ -152,14 +174,13 @@ class TelethonSource:
             self.client.add_event_handler(self._on_message, events.NewMessage())
             self.client.add_event_handler(self._on_deleted, events.MessageDeleted())
             self._handlers_added = True
-        if await self.client.is_user_authorized():
-            await self._warm_cache()
+        with _translate():
+            if await self.client.is_user_authorized():
+                await self._warm_cache()
 
     async def is_authorized(self) -> bool:
-        try:
+        with _translate():
             return await self.client.is_user_authorized()
-        except (OSError, ConnectionError) as e:
-            raise TelegramUnavailable(str(e)) from e
 
     async def send_code(self, phone: str) -> None:
         try:
@@ -210,22 +231,23 @@ class TelethonSource:
 
     # ---- chats y archivos ----
     async def list_chats(self) -> list[TgChat]:
-        await self._warm_cache()
         out: list[TgChat] = []
-        async for d in self.client.iter_dialogs():
-            if not (d.is_group or d.is_channel):
-                continue
-            e = d.entity
-            out.append(
-                TgChat(
-                    chat_id=d.id,
-                    title=d.name or str(d.id),
-                    kind=chat_kind(e),
-                    protected=bool(getattr(e, "noforwards", False)),
-                    members=getattr(e, "participants_count", None),
-                    migrated_to=migrated_id(e),
+        with _translate():
+            await self._warm_cache()
+            async for d in self.client.iter_dialogs():
+                if not (d.is_group or d.is_channel):
+                    continue
+                e = d.entity
+                out.append(
+                    TgChat(
+                        chat_id=d.id,
+                        title=d.name or str(d.id),
+                        kind=chat_kind(e),
+                        protected=bool(getattr(e, "noforwards", False)),
+                        members=getattr(e, "participants_count", None),
+                        migrated_to=migrated_id(e),
+                    )
                 )
-            )
         return out
 
     async def iter_files(self, chat_id: int, kind: str, min_id: int) -> AsyncIterator[TgFile]:
@@ -255,7 +277,16 @@ class TelethonSource:
                     pos += len(chunk)
                     failures = 0
                 return
-            except (TimeoutError, OSError, ConnectionError, TelegramUnavailable) as e:
+            except FloodWait as e:
+                failures += 1
+                if e.seconds > SHORT_FLOOD or failures > MAX_REOPENS:
+                    raise  # lo trata quien lee (una subida falla y se reintentará más tarde)
+                log.warning("FloodWait de %s s leyendo de Telegram en %d; se espera y se reabre",
+                            e.seconds, pos)
+                await asyncio.sleep(e.seconds + 1)
+            except (TimeoutError, OSError, ConnectionError, TelegramUnavailable,
+                    errors.FileReferenceExpiredError) as e:
+                # (FileReferenceExpired: al reabrir se vuelve a pedir el mensaje y trae una referencia nueva)
                 failures += 1
                 if failures > MAX_REOPENS:
                     raise TelegramUnavailable(f"Telegram no responde ({type(e).__name__}: {e})") from e
@@ -269,14 +300,19 @@ class TelethonSource:
             m = await asyncio.wait_for(self.client.get_messages(chat_id, ids=msg_id), CHUNK_TIMEOUT)
         except (OSError, ConnectionError) as e:
             raise TelegramUnavailable(str(e)) from e
+        except errors.FloodWaitError as e:
+            raise FloodWait(e.seconds) from e
         except (errors.ChannelPrivateError, errors.ChatForbiddenError, errors.MessageIdInvalidError) as e:
             raise FileGone from e
         if m is None or m.media is None:
             raise FileGone
         aligned = offset - offset % REQ
         raw = self.client.iter_download(m.media, offset=aligned, request_size=REQ)
-        async for chunk in _prefetch(drop_prefix(raw, offset - aligned), PREFETCH_CHUNKS, CHUNK_TIMEOUT):
-            yield chunk
+        try:
+            async for chunk in _prefetch(drop_prefix(raw, offset - aligned), PREFETCH_CHUNKS, CHUNK_TIMEOUT):
+                yield chunk
+        except errors.FloodWaitError as e:
+            raise FloodWait(e.seconds) from e
 
     # ---- eventos en vivo (se filtra por chats compartidos en live_sync) ----
     def on_new_file(self, cb: NewFileCallback) -> None:
