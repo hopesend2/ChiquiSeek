@@ -248,11 +248,11 @@ class Database:
     # ---------- carpetas locales (Fase 9) ----------
     async def add_folder(self, path: str, alias: str | None = None) -> int:
         """Registra una carpeta local como un «chat» de tipo folder. Si ya estaba, devuelve el mismo id."""
-        row = await (await self.conn.execute("SELECT chat_id FROM chats WHERE kind='folder' AND path=?",
-                                             (path,))).fetchone()
-        if row:
-            return row["chat_id"]
-        async with self.transaction():
+        async with self.transaction():  # el SELECT va dentro: el lock serializa las altas simultáneas
+            row = await (await self.conn.execute("SELECT chat_id FROM chats WHERE kind='folder' AND path=?",
+                                                 (path,))).fetchone()
+            if row:
+                return row["chat_id"]
             low = await (await self.conn.execute(
                 "SELECT MIN(chat_id) FROM chats WHERE chat_id<=?", (LOCAL_BASE,))).fetchone()
             new_id = (low[0] - 1) if low[0] is not None else LOCAL_BASE

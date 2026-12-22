@@ -41,7 +41,7 @@ Prompt sugerido para cada sesión:
 | [x] | T15 | P1 | Caché: tamaño en memoria y expulsión fuera del bucle | — |
 | [x] | T16 | P1 | GUI: agrupar los `TransferUpdate` en el puente | — |
 | [x] | T17 | P2 | Limpieza de `App` y `UploadManager` | T04 |
-| [ ] | T18 | P2 | `db.add_folder` sin carrera | — |
+| [x] | T18 | P2 | `db.add_folder` sin carrera | — |
 | [ ] | T19 | P2 | Concentrar los parches de aioslsk en `slsk/_compat.py` | T07 |
 | [ ] | T20 | P2 | Higiene del repositorio | — |
 | [ ] | T21 | P2 | Documentación: separar `PLAN.md` | — |

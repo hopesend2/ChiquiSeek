@@ -141,3 +141,12 @@ async def test_mark_deleted_removes_from_search(db):
         assert await db.mark_deleted(-1001, [2, 3, 99]) == 2
     assert await db.search_files("informe2") == []
     assert len(await db.search_files("informe4")) == 1
+
+
+async def test_add_folder_concurrent_calls_create_one_row(db):
+    import asyncio
+    a, b = await asyncio.gather(db.add_folder("/datos/musica"), db.add_folder("/datos/musica"))
+    assert a == b
+    cur = await db.conn.execute(
+        "SELECT COUNT(*) FROM chats WHERE kind='folder' AND path=?", ("/datos/musica",))
+    assert (await cur.fetchone())[0] == 1
