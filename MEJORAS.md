@@ -38,7 +38,7 @@ Prompt sugerido para cada sesión:
 | [x] | T12 | P1 | CI de tests y lint, y arreglar los avisos de ruff | — |
 | [x] | T13 | P1 | Escrituras en la BD por lotes (`executemany`) | — |
 | [x] | T14 | P1 | `DbSharesManager.rebuild()` sin doble consulta ni bloqueo largo | — |
-| [ ] | T15 | P1 | Caché: tamaño en memoria y expulsión fuera del bucle | — |
+| [x] | T15 | P1 | Caché: tamaño en memoria y expulsión fuera del bucle | — |
 | [ ] | T16 | P1 | GUI: agrupar los `TransferUpdate` en el puente | — |
 | [ ] | T17 | P2 | Limpieza de `App` y `UploadManager` | T04 |
 | [ ] | T18 | P2 | `db.add_folder` sin carrera | — |

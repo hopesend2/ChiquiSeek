@@ -128,3 +128,40 @@ def test_sha256_file(tmp_path):
     p = tmp_path / "f"
     p.write_bytes(b"a" * 3_000_000)
     assert sha256_file(p) == hashlib.sha256(b"a" * 3_000_000).hexdigest()
+
+
+def _real_total(tmp_path):
+    import os
+    return sum(e.stat().st_size for e in os.scandir(tmp_path / "cache")
+               if e.is_file() and not e.name.endswith(".part"))
+
+
+async def test_in_memory_total_matches_disk(tmp_path):
+    c = make_cache(tmp_path, max_bytes=500)
+    assert c.total_size() == 0  # fija el total en memoria antes de escribir
+    for i in range(1, 8):
+        await put(c, f"tg-d{i}", b"x" * 100)
+        assert c.total_size() == _real_total(tmp_path)
+    assert c.discard("tg-d7")
+    assert c.total_size() == _real_total(tmp_path)
+    assert c.total_size() <= c.max_bytes
+
+
+async def test_part_files_do_not_count(tmp_path):
+    c = make_cache(tmp_path)
+    w = c.begin_write("tg-d1", 100)
+    await w.write(b"x" * 50)
+    assert c.total_size() == 0
+    w.abort()
+
+
+async def test_lease_protects_entry_in_threaded_eviction(tmp_path):
+    c = make_cache(tmp_path, max_bytes=250)
+    await put(c, "tg-d1", b"x" * 100)
+    lease = c.acquire("tg-d1")
+    for k in ("tg-d2", "tg-d3", "tg-d4"):
+        await put(c, k, b"x" * 100)
+    assert await c.evict_async() >= 0
+    assert lease.path.exists()
+    assert c.total_size() == _real_total(tmp_path)
+    lease.release()

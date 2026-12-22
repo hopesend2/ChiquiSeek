@@ -2,7 +2,9 @@
 
 Un archivo completo vive en `<root>/<key>` (con su hash en `<key>.sha256`); mientras se descarga, en
 `<key>.part`. «Último acceso» = fecha de modificación del archivo, que se actualiza al leerlo.
-La limpieza es síncrona (solo recorre un directorio): así no hay carreras con los lectores.
+El límite se aplica a las entradas completas (archivo + hash): los `.part` no cuentan. El tamaño total se
+lleva en memoria (se calcula una vez al arrancar, en `cleanup`) y la expulsión corre en un hilo, con una
+copia de lo que está en uso para no leer estructuras que el bucle modifica.
 """
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ import hashlib
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Callable, Collection
 from pathlib import Path
@@ -62,7 +65,7 @@ class CacheWriter:
     def __init__(self, cache: FileCache, key: str, expected_size: int):
         self._cache, self.key, self.expected_size = cache, key, expected_size
         self.part = cache._part(key)
-        self._f = open(self.part, "wb")  # noqa: SIM115, ASYNC230 - se cierra en finish/abort
+        self._f = open(self.part, "wb")  # noqa: SIM115 - se cierra en finish/abort
         self.written = 0
         self._closed = False
 
@@ -79,13 +82,19 @@ class CacheWriter:
             self.abort()
             return False
         final = self._cache._final(self.key)
-        os.replace(self.part, final)
-        digest = await asyncio.to_thread(sha256_file, final)
-        self._cache._sha_path(self.key).write_text(digest, encoding="ascii")
-        self._cache._touch(final)
+        await asyncio.to_thread(self._publish, final)
         self._cache._writing.discard(self.key)
-        self._cache.evict(protect={self.key})
+        await self._cache.evict_async(protect={self.key})
         return True
+
+    def _publish(self, final: Path) -> None:
+        """Renombra, calcula el hash y lo guarda (en un hilo)."""
+        os.replace(self.part, final)
+        digest = sha256_file(final)
+        sha = self._cache._sha_path(self.key)
+        sha.write_text(digest, encoding="ascii")
+        self._cache._touch(final)
+        self._cache._add_total(final.stat().st_size + sha.stat().st_size)
 
     def abort(self) -> None:
         """Descarta lo escrito. Se puede llamar varias veces."""
@@ -106,6 +115,8 @@ class FileCache:
         self._clock = clock
         self._leases: dict[str, int] = {}
         self._writing: set[str] = set()
+        self._total: int | None = None  # bytes de entradas completas; None = sin calcular
+        self._total_lock = threading.Lock()  # `_remove` y `finish` actualizan el total desde hilos
         self.root.mkdir(parents=True, exist_ok=True)
 
     # ---- rutas ----
@@ -166,20 +177,46 @@ class FileCache:
 
     # ---- mantenimiento ----
     def total_size(self) -> int:
-        return sum(e.stat().st_size for e in os.scandir(self.root) if e.is_file())
+        """Bytes de entradas completas (sin `.part`). Recorre el directorio solo la primera vez."""
+        with self._total_lock:
+            if self._total is None:
+                self._total = sum(e.stat().st_size for e in os.scandir(self.root)
+                                  if e.is_file() and not e.name.endswith(".part"))
+            return self._total
+
+    def _add_total(self, delta: int) -> None:
+        with self._total_lock:
+            if self._total is not None:
+                self._total += delta
 
     def _remove(self, key: str) -> None:
         for p in (self._final(key), self._sha_path(key)):
             try:
-                p.unlink(missing_ok=True)
+                size = p.stat().st_size
+                p.unlink()
+            except FileNotFoundError:
+                continue
             except OSError:  # p. ej. archivo abierto en Windows: se reintentará en la próxima limpieza
                 log.warning("no se pudo borrar %s de la caché", p)
+                continue
+            self._add_total(-size)
 
     def evict(self, protect: Collection[str] = ()) -> int:
         """Expulsa los archivos con acceso más antiguo hasta cumplir max_bytes. Devuelve los bytes liberados.
 
         Nunca toca archivos en uso (leases), en escritura ni los de `protect`.
         """
+        return self._evict(self._busy(protect))
+
+    async def evict_async(self, protect: Collection[str] = ()) -> int:
+        """Como `evict`, pero en un hilo. La copia de lo que está en uso se hace aquí, en el bucle."""
+        busy = self._busy(protect)
+        return await asyncio.to_thread(self._evict, busy)
+
+    def _busy(self, protect: Collection[str]) -> frozenset[str]:
+        return frozenset(self._writing) | frozenset(protect) | {k for k, n in self._leases.items() if n}
+
+    def _evict(self, busy: frozenset[str]) -> int:
         total = self.total_size()
         if total <= self.max_bytes:
             return 0
@@ -192,7 +229,7 @@ class FileCache:
         for _, key in candidates:
             if total - freed <= self.max_bytes:
                 break
-            if key in protect or key in self._writing or self._leases.get(key):
+            if key in busy or key in self._writing or self._leases.get(key):  # copia + comprobación en vivo
                 continue
             size = self._final(key).stat().st_size
             sha = self._sha_path(key)
@@ -203,6 +240,8 @@ class FileCache:
 
     def cleanup(self) -> None:
         """Al arrancar: borra restos de descargas cortadas (`.part`) y aplica el límite de tamaño."""
+        with self._total_lock:
+            self._total = None  # se vuelve a calcular con el disco
         for e in os.scandir(self.root):
             if e.name.endswith(".part") and e.name[:-5] not in self._writing:
                 Path(e.path).unlink(missing_ok=True)
