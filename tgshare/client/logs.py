@@ -6,7 +6,7 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from ..common.logfilter import SecretFilter, quiet_libraries
+from ..common.logfilter import BenignToDebug, SecretFilter, quiet_libraries
 
 # Además de tgshare.log (todo), cada área tiene su propio archivo: (nombre, prefijos de logger, nivel mínimo).
 AREA_LOGS: tuple[tuple[str, tuple[str, ...], int], ...] = (
@@ -60,3 +60,8 @@ def setup_logging(logs_dir: Path, level: int = logging.INFO, console: bool = Tru
         h.setFormatter(fmt)
         h.addFilter(SecretFilter())
         root.addHandler(h)
+    for name in ("aioslsk.search.manager", "aioslsk.transfer.state"):  # ruido esperable de la red P2P
+        lg = logging.getLogger(name)
+        for f in [f for f in lg.filters if isinstance(f, BenignToDebug)]:
+            lg.removeFilter(f)
+        lg.addFilter(BenignToDebug())

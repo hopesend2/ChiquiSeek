@@ -28,6 +28,23 @@ class SecretFilter(logging.Filter):
         return True
 
 
+_BENIGN = re.compile(
+    r"failed to deliver search results"
+    r"|undefined state transition from (COMPLETE|FAILED|ABORTED|INCOMPLETE) to ABORTED"
+    r"|undefined state transition from QUEUED to QUEUED"
+)
+
+
+class BenignToDebug(logging.Filter):
+    """Avisos de aioslsk esperables en una red P2P: pasan a DEBUG (fuera de errores.log)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno == logging.WARNING and _BENIGN.search(record.getMessage()):
+            record.levelno, record.levelname = logging.DEBUG, "DEBUG"
+            return logging.getLogger().isEnabledFor(logging.DEBUG)
+        return True
+
+
 def quiet_libraries(level: int) -> None:
     """Las bibliotecas de red registran, en DEBUG, tramas completas (login con contraseña, teléfono…):
     nunca bajan de INFO (websockets, aioslsk) / WARNING (telethon), pida lo que pida el usuario."""
