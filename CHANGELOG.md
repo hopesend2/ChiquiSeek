@@ -3,15 +3,17 @@
 Las versiones publicadas están en `packaging/linux/io.github.tgshare.metainfo.xml`. Hasta la 0.1.0 el
 desarrollo se anotó fase a fase (sección «Histórico del plan v1», al final); desde la 0.1.1 se anota por versión.
 
-## Sin publicar (desde 0.1.5)
-- 2026-12-22 — Bloque de mejoras de `MEJORAS.md` (T01–T20): `--debug` y trazado solo bajo demanda; el trazado ya no
+## 0.1.6 — 2026-12-22
+- Bloque de mejoras de `MEJORAS.md` (T01–T20): `--debug` y trazado solo bajo demanda; el trazado ya no
   registra bytes ni valores devueltos; `application_id` estable con `--data-dir`; helper `spawn()` para tareas en
   segundo plano; `SlskNet.stop()` espera a la tarea de sondeo; FloodWait y referencia de archivo caducada durante
   el streaming; red de seguridad en `_upload_file`; errores de sesión o conexión de Telegram sin tumbar el
   arranque; las credenciales del build no se guardan en `config.toml`; validación de `config.toml`; ruido de
   aioslsk fuera de `errores.log`; CI con ruff y pytest; escrituras en la BD por lotes; `rebuild()` de compartidos
   con una consulta y fuera del bucle; caché con tamaño en memoria y expulsión en un hilo; transferencias de la
-  GUI agrupadas; parches de aioslsk concentrados en `slsk/_compat.py`.
+  GUI agrupadas; parches de aioslsk concentrados en `slsk/_compat.py`. Un solo flujo de Telegram por archivo
+  cuando varios pares lo piden a la vez. Interfaz y CLI en español e inglés (`--lang`, `TGSHARE_LANG` y ajuste en
+  Preferencias). Las comprobaciones de aioslsk ya no dependen del formato del código (compatible con 1.7.4).
 
 ## 0.1.5 — 2026-12-21
 - Descargas de Soulseek atascadas: se cortan y se pueden reanudar. Búsqueda de archivos compartidos más rápida.
