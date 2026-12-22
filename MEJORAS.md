@@ -49,6 +49,8 @@ Prompt sugerido para cada sesión:
 | [x] | T23 | P2 | Multi-idioma (es/en): infraestructura `i18n` | T11 |
 | [x] | T24 | P2 | Multi-idioma: traducir la GUI | T23 |
 | [x] | T25 | P2 | Multi-idioma: CLI, mensajes del núcleo y selector de idioma | T23 |
+| [x] | T26 | P3 | Multi-idioma: traducir el empaquetado (`.desktop`, `metainfo.xml`) | T25 |
+| [x] | T27 | P3 | Multi-idioma: comprobaciones de calidad de los catálogos | T25 |
 
 ---
 
@@ -662,12 +664,49 @@ except Exception:  # red de seguridad: nunca dejar el slot ocupado
 
 ---
 
+## T26 · Multi-idioma: traducir el empaquetado (`.desktop` y `metainfo.xml`) (P3)
+
+**Alcance:** `packaging/linux/io.github.tgshare.desktop`, `packaging/linux/io.github.tgshare.metainfo.xml`, `packaging/README.md`, un test nuevo. No toques código de `tgshare/`.
+
+**Cambios**
+1. En el `.desktop`, añade las claves localizadas de inglés **junto a** las de español (que son las base, sin sufijo): `GenericName[en]`, `Comment[en]` y `Keywords[en]`. Texto sugerido: «Share your Telegram files», «Share the files from your Telegram groups and channels on Soulseek». Los `Keywords` terminan en `;` y no mezclan idiomas.
+2. En el `metainfo.xml`, añade `<summary xml:lang="en">` y `<description xml:lang="en">` (con sus `<p>`/`<li>`) además de los de español. Respeta el orden y la estructura que ya existen; no cambies `id`, `releases` ni las URLs.
+3. `packaging/README.md`: una línea que explique que los textos del empaquetado se traducen a mano aquí y no pasan por `tgshare/common/locales`, y que al añadir un idioma hay que tocar estos dos ficheros.
+
+**Tests** (`tests/test_packaging.py`, solo biblioteca estándar)
+- El `.desktop` se lee con `configparser` (`interpolation=None`, `optionxform=str`): cada clave localizable (`GenericName`, `Comment`, `Keywords`) tiene variante `[en]`; los `Keywords` acaban en `;`.
+- El `metainfo.xml` se parsea con `xml.etree.ElementTree`: es XML bien formado, y `summary` y `description` existen con y sin `xml:lang="en"`.
+
+**Aceptación:** `pytest` y `ruff` en verde. Si está `desktop-file-validate` o `appstreamcli validate` en la máquina, pásalos y apunta el resultado en «Notas»; si no están, dilo.
+
+---
+
+## T27 · Multi-idioma: comprobaciones de calidad de los catálogos (P3)
+
+**Alcance:** `tests/test_i18n.py` (o `tests/test_locales.py` nuevo) y, si hace falta, correcciones **solo de valores** en `tgshare/common/locales/en.py`. No cambies claves: son el texto en español que usa el código.
+
+El test de cobertura de T23 ya comprueba que las claves usadas existen, que no sobran y que los marcadores `{x}` coinciden. Faltan estas comprobaciones, que cazan errores típicos de traducción:
+
+**Tests**
+- Ningún valor de `CATALOG` está vacío ni es solo espacios.
+- Ningún valor es idéntico a su clave, salvo una lista explícita al principio del test (nombres propios como «Soulseek», «Telegram», unidades, símbolos).
+- Cada valor conserva los **espacios o saltos de línea** de principio y final de su clave, y la **puntuación final** (`.`, `…`, `:`, `?`, `!`) coincide; una clave con `…` no puede traducirse sin él.
+- Las claves de plural (`"uno|otros"`) tienen exactamente dos formas en el valor y los mismos marcadores en cada una.
+- Ningún valor contiene letras con acento propias del español (`áéíóúñ¿¡`) salvo en una lista explícita de excepciones (p. ej. nombres de idioma como «Español»); detecta traducciones a medio hacer.
+- Un test que recorre `LANGUAGES` de `i18n` y comprueba que existe un catálogo por cada idioma distinto de `es`, para que añadir un tercer idioma no deje uno cojo.
+
+**Aceptación:** `pytest` y `ruff` en verde. Si algún test falla con el catálogo actual, corrige el valor en `en.py` y apúntalo en «Notas» (cuántos y de qué tipo); si es una excepción legítima, va a la lista del test con un comentario.
+
+---
+
 ## Notas del agente
 
 <!-- Apunta aquí, por ficha, lo que encuentres fuera de alcance o las decisiones que hayas tenido que tomar. -->
 
 **T24.** Pantallas de la GUI sin comprobar a mano con `LANG=en_US.UTF-8` y `LANG=es_ES.UTF-8` (no hay GTK en la máquina de desarrollo): hay que revisarlas antes de publicar. `pyproject.toml`: se añadió `E501` a `tgshare/common/locales/*` para las claves largas.
 
-**T25.** Pendiente en otra ficha: traducir `.desktop` y `metainfo.xml` (empaquetado). `format_size` y los porcentajes ya usan `fmt_decimal`. El motivo de `SlskStatus` se traduce en `gui/main_window.py` (`slsk_reason`), no en el núcleo, porque son códigos internos.
+**T26.** `desktop-file-validate` y `appstreamcli` no están en la máquina de desarrollo (Windows): sin validar con ellas, solo con `tests/test_packaging.py`. Se mantiene el español como texto base y el inglés como variante, como pedía la ficha (AppStream suele usar el inglés como base; si se publica en Flathub habrá que invertirlo).
+
+**T25.** Pendiente en T26: traducir `.desktop` y `metainfo.xml` (empaquetado). `format_size` y los porcentajes ya usan `fmt_decimal`. El motivo de `SlskStatus` se traduce en `gui/main_window.py` (`slsk_reason`), no en el núcleo, porque son códigos internos.
 
 **T19.** Propuestas para aioslsk (upstream), pendientes de enviar: (1) que `convert_item_to_file_data` no descarte items cuyo tamaño no se puede leer con `os.path.getsize` o que admita un proveedor de tamaño; (2) que `Network.on_message_received` compruebe `expected.done()` antes de `set_result`; (3) que `TransferManager._upload_file` permita inyectar el origen de datos (hoy hay que copiar el método entero).

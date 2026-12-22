@@ -36,3 +36,9 @@ flatpak run io.github.tgshare
 Las dependencias de Python se descargan de PyPI al construir (vale para uso local; para Flathub habría que
 fijarlas con `flatpak-pip-generator`). La bandeja del sistema (`pystray`) no se incluye en el Flatpak: al cerrar
 la ventana la aplicación sale. Alternativa sin Flatpak: ver «Instalar el cliente» en el README principal.
+
+## Traducciones del empaquetado
+
+Los textos del `.desktop` y del `metainfo.xml` (`packaging/linux/`) se traducen a mano ahí: no pasan por
+`tgshare/common/locales`. El español es el texto base y el inglés va en `[en]` / `xml:lang="en"`. Al añadir un
+idioma hay que tocar esos dos ficheros (lo comprueba `tests/test_packaging.py`).

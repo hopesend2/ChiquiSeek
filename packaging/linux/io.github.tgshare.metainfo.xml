@@ -3,11 +3,16 @@
   <id>io.github.tgshare</id>
   <name>ChiquiSeek</name>
   <summary>Comparte los archivos de tus grupos y canales de Telegram</summary>
+  <summary xml:lang="en">Share the files from your Telegram groups and channels on Soulseek</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LicenseRef-proprietary</project_license>
   <description>
     <p>Red de intercambio al estilo SoulseekQt cuyo contenido sale de tus grupos y canales de Telegram. Solo se comparte un índice; los archivos se envían bajo demanda, directamente entre usuarios.</p>
     <p>Usa tu propia cuenta de Telegram (se recomienda una secundaria). Las transferencias entre usuarios no van cifradas.</p>
+  </description>
+  <description xml:lang="en">
+    <p>A SoulseekQt-style sharing network whose content comes from your Telegram groups and channels. Only an index is shared; files are sent on demand, directly between users.</p>
+    <p>It uses your own Telegram account (a secondary one is recommended). Transfers between users are not encrypted.</p>
   </description>
   <launchable type="desktop-id">io.github.tgshare.desktop</launchable>
   <releases>

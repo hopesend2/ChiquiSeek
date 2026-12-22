@@ -2,10 +2,13 @@
 Type=Application
 Name=ChiquiSeek
 GenericName=Compartir archivos de Telegram
+GenericName[en]=Share your Telegram files
 Comment=Comparte los archivos de tus grupos y canales de Telegram
+Comment[en]=Share the files from your Telegram groups and channels on Soulseek
 Exec=tgshare-gui
 Icon=io.github.tgshare
 Terminal=false
 Categories=Network;FileTransfer;P2P;GTK;
 Keywords=telegram;compartir;p2p;soulseek;
+Keywords[en]=telegram;share;p2p;soulseek;
 StartupNotify=true
