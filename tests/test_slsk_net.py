@@ -333,3 +333,18 @@ async def test_stalled_download_is_cut_and_becomes_incomplete(env):
     t.state.incomplete.assert_not_awaited()
     await net.sweep_stalled_downloads(now=1360.0)        # ≥150 s sin un byte
     t.state.incomplete.assert_awaited_once()
+
+
+async def test_peer_address_wait_has_a_limit(monkeypatch):
+    """Si el servidor no contesta, la espera acaba: antes la tarea y sus resultados quedaban para siempre."""
+    from aioslsk.exceptions import PeerConnectionError
+    from aioslsk.settings import Settings
+
+    from tgshare.client.slsk import net as net_mod
+
+    monkeypatch.setattr(net_mod, "PEER_ADDRESS_TIMEOUT", 0.02)
+    net = net_mod.TgNetwork(Settings(credentials={"username": "u", "password": "p"}), SlskBus())
+    net.server_connection.send_message = AsyncMock()
+    with pytest.raises(PeerConnectionError):
+        await net._get_peer_address("mudo")
+    assert net._expected_response_futures == []

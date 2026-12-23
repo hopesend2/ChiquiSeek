@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from ...common.i18n import _  # noqa: E402
+from .. import credentials  # noqa: E402
 from .context import GuiContext, error_text  # noqa: E402
 from .widgets import ask_slsk_warning, error_label, pick_folder, show_error, slsk_warning  # noqa: E402
 
@@ -67,7 +68,12 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.slsk_on.set_active(cfg.slsk_enabled)
         self.slsk_user = Adw.EntryRow(title=_("Usuario de Soulseek"))
         self.slsk_user.set_text(cfg.slsk_username)
-        self.slsk_pw = Adw.PasswordEntryRow(title=_("Contraseña de Soulseek (no se guarda en el disco)"))
+        self.slsk_pw = Adw.PasswordEntryRow(title=_("Contraseña de Soulseek"))
+        self.slsk_remember = Adw.SwitchRow(
+            title=_("Recordar la contraseña y entrar al abrir"),
+            subtitle=_("Se guarda cifrada en este equipo") if credentials.available()
+            else _("Solo disponible en Windows"), sensitive=credentials.available())
+        self.slsk_remember.set_active(cfg.slsk_remember and credentials.available())
         self.slsk_port = _spin(_("Puerto de escucha de Soulseek"), cfg.slsk_port, 0, 65535,
                                _("0 = elegir uno libre la primera vez. Cambiarlo exige reiniciar"))
         self.slsk_session = Adw.ActionRow(title=_("Sesión"))
@@ -75,7 +81,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         self.slsk_btn.connect("clicked", lambda _b: self._slsk_toggle())
         self.slsk_session.add_suffix(self.slsk_btn)
         self.slsk_err = error_label()
-        for w in (self.slsk_on, self.slsk_user, self.slsk_pw, self.slsk_port, self.slsk_session):
+        for w in (self.slsk_on, self.slsk_user, self.slsk_pw, self.slsk_remember, self.slsk_port, self.slsk_session):
             g.add(w)
         g.add(self.slsk_err)
         page.add(g)
@@ -125,7 +131,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         if app.slsk is not None:
             return self.ctx.run(app.disconnect_slsk(), lambda _r: self._slsk_refresh())
         user, pw = self.slsk_user.get_text().strip(), self.slsk_pw.get_text()
-        if not user or not pw:
+        if not user or not (pw or app.has_saved_password(user)):
             return show_error(self.slsk_err, _("Escribe el usuario y la contraseña de Soulseek."))
 
         def go() -> None:
@@ -168,6 +174,7 @@ class SettingsDialog(Adw.PreferencesWindow):
         new = replace(
             self.ctx.app.cfg, download_dir="" if folder == str(base) and not self.original.download_dir else folder,
             slsk_enabled=self.slsk_on.get_active(), slsk_username=self.slsk_user.get_text().strip(),
+            slsk_remember=self.slsk_remember.get_active() if credentials.available() else self.original.slsk_remember,
             slsk_port=int(self.slsk_port.get_value()), language=LANGUAGES[self.lang.get_selected()],
             upnp=self.upnp.get_active(), max_uploads=int(self.up_slots.get_value()),
             upload_speed_kbps=int(self.up_speed.get_value()), download_speed_kbps=int(self.down_speed.get_value()),

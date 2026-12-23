@@ -15,6 +15,7 @@ from typing import Any
 
 from ..common.i18n import _
 from ..common.tasks import spawn
+from . import credentials
 from .config import Config, Paths, save_config
 from .db import Database
 from .events import EventBus, SearchResults, SharesChanged, TelegramStatus, WishHit
@@ -23,7 +24,7 @@ from .shares.indexer import Indexer
 from .shares.live_sync import LiveSync
 from .shares.local_indexer import LocalIndexer
 from .shares.tree import ShareTree
-from .slsk.net import SlskNet
+from .slsk.net import LoginRejected, SlskNet
 from .telegram.source import (
     FloodWait,
     NeedPassword,
@@ -262,14 +263,32 @@ class App:
     # ───────────── red Soulseek ─────────────
     async def connect_slsk(self, username: str, password: str) -> None:
         """Entra en Soulseek (un nombre libre crea la cuenta). Lanza `LoginRejected` de `slsk.net`.
-        La contraseña no se guarda; sí el nombre y que está activada."""
+        Con `password` vacía se usa la recordada. Al entrar se recuerda (cifrada, ver `credentials`) si
+        `slsk_remember` está activado."""
+        saved = None if password else credentials.load_password(self.paths, username)
+        password = password or saved or ""
         await self.disconnect_slsk()
         net = SlskNet(self.paths, self.cfg, self.db, self.tree, self.bus, _LiveStreamer(self), self.uploads)
-        await net.start(username, password)
+        try:
+            await net.start(username, password)
+        except LoginRejected as e:
+            if saved is not None and e.reason == "INVALIDPASS":  # ya no vale: no reintentarla al arrancar
+                credentials.forget_password(self.paths)
+            raise
         self.slsk = net
         self.cfg.slsk_enabled, self.cfg.slsk_username = True, username
+        if saved is None and self.cfg.slsk_remember:
+            credentials.save_password(self.paths, username, password)
         save_config(self.paths, self.cfg)
         self.start_wishes()
+
+    def has_saved_password(self, username: str) -> bool:
+        return credentials.load_password(self.paths, username) is not None
+
+    def can_auto_login(self) -> bool:
+        """¿Se puede entrar en Soulseek sin preguntar nada?"""
+        cfg = self.cfg
+        return cfg.slsk_enabled and cfg.slsk_remember and self.has_saved_password(cfg.slsk_username)
 
     async def disconnect_slsk(self) -> None:
         if self.slsk is not None:
@@ -356,6 +375,11 @@ class App:
         """Busca en Soulseek; devuelve el `tok` de la búsqueda (en lista, como las respuestas de la UI)."""
         return [await self._need_slsk().search(q)]
 
+    async def forget_search(self, tok: str) -> None:
+        """La búsqueda ya no interesa (se cerró su pestaña): se ignoran los resultados que sigan llegando."""
+        if self.slsk is not None:
+            self.slsk.forget_search(tok)
+
     async def browse(self, user: str) -> str:
         return await self._need_slsk().browse(user)
 
@@ -420,6 +444,8 @@ class App:
                    or new.slsk_enabled != old.slsk_enabled or new.language != old.language)
         self.cfg = new
         save_config(self.paths, new)
+        if not new.slsk_remember:
+            credentials.forget_password(self.paths)
         if self.uploads:
             self.uploads.daily_limit = new.tg_daily_limit_gb * GB
         if self.cache is not None and new.cache_max_gb != old.cache_max_gb:

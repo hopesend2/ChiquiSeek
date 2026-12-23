@@ -5,6 +5,7 @@ Una sola función genera el árbol de «Compartidos», el `browse_data` y el `pa
 """
 from __future__ import annotations
 
+import asyncio
 import os
 from dataclasses import dataclass, field
 from typing import Any
@@ -105,16 +106,25 @@ class ShareTree:
         self._items: list[dict[str, Any]] | None = None
         self._tree: TreeNode | None = None
         self._by_id: dict[int, dict[str, Any]] | None = None
+        self._lock = asyncio.Lock()
+        self._version = 0
         if bus is not None:
             bus.subscribe(SharesChanged, lambda _e: self.invalidate())
 
     def invalidate(self) -> None:
         self._items = self._tree = self._by_id = None
+        self._version += 1
 
     async def items(self) -> list[dict[str, Any]]:
-        if self._items is None:
-            self._items = build_items(await self.db.shared_files())
-        return self._items
+        if self._items is not None:
+            return self._items
+        async with self._lock:  # varios a la vez (GUI, Soulseek…) comparten una sola carga
+            while self._items is None:
+                version = self._version
+                items = build_items(await self.db.shared_files())
+                if version == self._version:  # si cambió mientras se leía, se vuelve a leer
+                    self._items = items
+            return self._items
 
     async def item_by_id(self, file_id: int) -> dict[str, Any] | None:
         """El item (con su ruta única) de un archivo visible; para que resultados y árbol coincidan."""

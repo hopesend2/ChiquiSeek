@@ -13,7 +13,7 @@ from ...common.i18n import _, tn  # noqa: E402
 from ..events import SharesChanged, SlskStatus, TelegramStatus  # noqa: E402
 from .browse_tab import BrowseTab  # noqa: E402
 from .chat_tab import ChatTab  # noqa: E402
-from .context import GuiContext  # noqa: E402
+from .context import GuiContext, error_text  # noqa: E402
 from .search_tab import SearchTab  # noqa: E402
 from .settings_dialog import SettingsDialog  # noqa: E402
 from .shared_tab import SharedTab  # noqa: E402
@@ -98,7 +98,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         ctx.on(SlskStatus, self._on_slsk)
         ctx.on(TelegramStatus, lambda e: self._set_tg(e.state))
-        ctx.on(SharesChanged, lambda _e: self._count_files())
+        ctx.on_coalesced(SharesChanged, lambda _e: self._count_files(), key=lambda _e: None, interval=2.0)
         self._set_tg(ctx.app.tg_state)
         self._on_slsk(None)
         self._count_files()
@@ -137,8 +137,19 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     # ───── asistente ─────
-    def show_wizard(self, step: str) -> None:
-        Wizard(self, self.ctx, step, self._after_wizard).present()
+    def show_wizard(self, step: str, error: str | None = None) -> None:
+        Wizard(self, self.ctx, step, self._after_wizard, error).present()
+
+    def auto_login(self) -> None:
+        """Entra en Soulseek con la contraseña recordada; si falla, el asistente explica por qué."""
+        self.slsk_l.set_state(_("Soulseek: conectando…"), "warn")
+
+        def fail(exc: BaseException) -> None:
+            self._on_slsk(None)
+            self.show_wizard("account", error_text(exc))
+
+        self.ctx.run(self.ctx.app.connect_slsk(self.ctx.app.cfg.slsk_username, ""),
+                     lambda _r: self._after_wizard(), fail)
 
     def _after_wizard(self) -> None:
         self.shared.refresh()

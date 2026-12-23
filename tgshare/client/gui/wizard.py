@@ -10,6 +10,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from ...common.i18n import _  # noqa: E402
+from .. import credentials  # noqa: E402
 from ..qr import qr_png  # noqa: E402
 from ..telegram.source import NeedPassword  # noqa: E402
 from .context import GuiContext, error_text  # noqa: E402
@@ -21,7 +22,8 @@ STEPS = ("api", "qr", "phone", "code", "password", "account")
 class Wizard(Adw.Window):
     """`start` = primer paso a mostrar según el estado. `on_done` se llama cuando hay sesión en Soulseek."""
 
-    def __init__(self, parent: Gtk.Window | None, ctx: GuiContext, start: str, on_done: Callable[[], None]):
+    def __init__(self, parent: Gtk.Window | None, ctx: GuiContext, start: str, on_done: Callable[[], None],
+                 error: str | None = None):
         super().__init__(transient_for=parent, modal=True, default_width=460, default_height=560,
                          title=_("Bienvenido a ChiquiSeek"))
         self.ctx, self.on_done = ctx, on_done
@@ -42,6 +44,8 @@ class Wizard(Adw.Window):
         self.set_content(view)
         self.connect("close-request", lambda _w: self._stop_qr() or False)
         self.go(start)
+        if error:
+            show_error(self.errors[start], error)
 
     # ───── piezas comunes ─────
     def _page(self, name: str, title: str, text: str, rows: list[Gtk.Widget], button: str,
@@ -204,16 +208,20 @@ class Wizard(Adw.Window):
         self.slsk_user_row = Adw.EntryRow(title=_("Usuario de Soulseek"))
         self.slsk_user_row.set_text(cfg.slsk_username)
         self.slsk_pw_row = Adw.PasswordEntryRow(title=_("Contraseña de Soulseek"))
-        self._page("account", _("Tu cuenta de Soulseek"),
-                   _("Escribe el usuario y la contraseña con los que entrarás en Soulseek. Si el nombre está "
-                     "libre, se crea la cuenta. La contraseña no se guarda en el disco."),
+        text = _("Escribe el usuario y la contraseña con los que entrarás en Soulseek. Si el nombre está "
+                 "libre, se crea la cuenta.")
+        if self.ctx.app.has_saved_password(cfg.slsk_username):
+            text += " " + _("Deja la contraseña vacía para usar la guardada.")
+        elif cfg.slsk_remember and credentials.available():
+            text += " " + _("La contraseña se guarda cifrada en este equipo.")
+        self._page("account", _("Tu cuenta de Soulseek"), text,
                    [self.slsk_user_row, self.slsk_pw_row], _("Entrar"), self._account_next)
 
     def _account_next(self) -> None:
         app = self.ctx.app
         err = self.errors["account"]
         name, pw = self.slsk_user_row.get_text().strip(), self.slsk_pw_row.get_text()
-        if not name or not pw:
+        if not name or not (pw or app.has_saved_password(name)):
             return show_error(err, _("Escribe tu usuario y contraseña de Soulseek."))
         ask_slsk_warning(self, self.ctx, lambda: self._call("account", app.connect_slsk(name, pw), self._done))
 

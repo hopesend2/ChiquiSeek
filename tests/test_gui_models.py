@@ -305,3 +305,24 @@ async def test_bridge_agrupa_eventos_por_clave():
         assert sorted((e.id, e.state) for e in out) == [(1, "done"), (2, "transferring")]
     finally:
         await asyncio.to_thread(bridge.stop)
+
+
+def test_list_splice_toca_lo_minimo():
+    from tgshare.client.gui.models import list_splice
+
+    cases = [([], ["a"]), (["a", "c"], ["a", "b", "c"]), (["a", "b", "c"], ["a", "c"]), (["a", "a"], ["a"]),
+             (["a"], ["a", "a"]), (["a", "b"], []), (["a", "b"], ["x", "y", "z"]), (["a"], ["a"])]
+    for old, new in cases:
+        pos, removed, added = list_splice(old, new)
+        assert old[:pos] + added + old[pos + removed:] == new
+    assert list_splice(["a", "c"], ["a", "b", "c"]) == (1, 0, ["b"])
+    assert list_splice(["a", "b", "c"], ["a", "c"]) == (1, 1, [])
+
+
+def test_total_de_mensajes_sigue_contando_al_recortar():
+    from tgshare.client.gui.models import MAX_LINES, ChatModel
+
+    m = ChatModel("yo")
+    for i in range(MAX_LINES + 5):
+        c = m.on_room_message("sala", "ana", str(i))
+    assert c.total == MAX_LINES + 5 and len(c.msgs) == MAX_LINES

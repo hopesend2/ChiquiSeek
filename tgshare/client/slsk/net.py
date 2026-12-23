@@ -22,7 +22,7 @@ from aioslsk.commands import (
     PrivateMessageCommand,
     RoomMessageCommand,
 )
-from aioslsk.exceptions import AuthenticationError
+from aioslsk.exceptions import AuthenticationError, PeerConnectionError
 from aioslsk.network.network import Network
 from aioslsk.settings import Settings
 from aioslsk.transfer.cache import TransferShelveCache
@@ -52,6 +52,7 @@ log = logging.getLogger(__name__)
 NET = mapping.NET
 SLSK_ID_BASE = 1_000_000_000
 DOWNLOAD_STALL_SECS = 150  # descarga «en curso» sin recibir ni un byte durante tanto → se corta (reanudable)
+PEER_ADDRESS_TIMEOUT = 20  # espera máxima a que el servidor diga la dirección de un par
 QUEUE_POLL_SECS = 30  # cada cuánto se pregunta a los pares nuestro puesto en su cola
 
 
@@ -88,6 +89,15 @@ class TgNetwork(Network):
         for expected in list(self._expected_response_futures):
             if not expected.done() and expected.matches(connection, message):
                 expected.set_result((connection, message))
+
+    async def _get_peer_address(self, username):
+        """aioslsk espera la respuesta sin límite: si el servidor no contesta (o se reconecta), la tarea que
+        responde a esa búsqueda se queda para siempre en memoria con todos sus resultados."""
+        try:
+            async with asyncio.timeout(PEER_ADDRESS_TIMEOUT):
+                return await super()._get_peer_address(username)
+        except TimeoutError as e:
+            raise PeerConnectionError(f"no address reply for user : {username}") from e
 
 
 class TgSoulSeekClient(SoulSeekClient):
@@ -148,6 +158,8 @@ class SlskNet:
                 "limits": {"upload_speed_kbps": cfg.upload_speed_kbps,
                            "download_speed_kbps": cfg.download_speed_kbps},
             },
+            # los resultados llegan por evento: guardarlos también en aioslsk los retendría toda la sesión
+            searches={"send": {"store_results": False}},
             transfers={"limits": {"upload_slots": cfg.max_uploads}},
             shares={"scan_on_start": False, "download": str(self.paths.download_dir(cfg))},
         )
@@ -363,6 +375,11 @@ class SlskNet:
     async def search(self, query: str) -> str:
         req = await self.client.searches.search(query)
         return f"slsk:{req.ticket}"
+
+    def forget_search(self, tok: str) -> None:
+        """Deja de aceptar resultados de la búsqueda `tok`."""
+        if self.client is not None:
+            self.client.searches.requests.pop(int(tok.rsplit(":", 1)[-1]), None)
 
     async def browse(self, user: str) -> str:
         await self.client.execute(PeerGetSharesCommand(user))

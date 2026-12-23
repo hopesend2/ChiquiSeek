@@ -14,7 +14,7 @@ if (-not (Test-Path "$ucrt\bin\python.exe") -and -not (Test-Path "$msys\usr\bin\
 }
 
 Write-Host "== Paquetes de MSYS2 (GTK4, libadwaita, Python, PyGObject, Pillow)"
-& "$msys\usr\bin\bash.exe" -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-gobject mingw-w64-ucrt-x86_64-python-pydantic mingw-w64-ucrt-x86_64-python-pydantic-settings mingw-w64-ucrt-x86_64-python-aiofiles mingw-w64-ucrt-x86_64-python-mutagen mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-pillow mingw-w64-ucrt-x86_64-python-cffi mingw-w64-ucrt-x86_64-python-aiosqlite mingw-w64-ucrt-x86_64-python-cryptography mingw-w64-ucrt-x86_64-python-platformdirs mingw-w64-ucrt-x86_64-python-tomli-w mingw-w64-ucrt-x86_64-python-websockets mingw-w64-ucrt-x86_64-gcc make"
+& "$msys\usr\bin\bash.exe" -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-gobject mingw-w64-ucrt-x86_64-python-pydantic mingw-w64-ucrt-x86_64-python-pydantic-settings mingw-w64-ucrt-x86_64-python-aiofiles mingw-w64-ucrt-x86_64-python-mutagen mingw-w64-ucrt-x86_64-python-pip mingw-w64-ucrt-x86_64-python-pillow mingw-w64-ucrt-x86_64-python-cffi mingw-w64-ucrt-x86_64-python-aiosqlite mingw-w64-ucrt-x86_64-python-cryptography mingw-w64-ucrt-x86_64-python-platformdirs mingw-w64-ucrt-x86_64-python-tomli-w mingw-w64-ucrt-x86_64-python-websockets mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-python-setuptools-rust make"
 
 $env:PATH = "$ucrt\bin;$env:PATH"
 $venv = "$root\build\venv"
@@ -25,6 +25,11 @@ $py = "$venv\bin\python.exe"
 Write-Host "== Dependencias de Python"
 & $py -m pip install --quiet telethon async-upnp-client pyaes rsa pystray pyinstaller segno
 & $py -m pip install --quiet --no-deps "aioslsk>=1.7.3,<1.8"
+# cryptg descifra lo que llega de Telegram: sin él, Telethon lo hace en Python puro (cientos de KB/s y el bucle
+# asyncio bloqueado). No hay binarios para MSYS2: se compila con su Rust, sin aislamiento para usar ese setuptools-rust.
+& $py -m pip install --quiet --no-deps --no-build-isolation cryptg
+& $py -c "import cryptg"
+if ($LASTEXITCODE -ne 0) { throw "No se pudo compilar o cargar cryptg" }
 # setuptools conserva en build\lib los módulos ya borrados del código y se colarían en el paquete
 Remove-Item -Recurse -Force "$root\build\lib", "$root\build\bdist.*", "$root\tgshare.egg-info" -ErrorAction SilentlyContinue
 & $py -m pip install --quiet --no-deps --force-reinstall $root

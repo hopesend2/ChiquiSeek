@@ -122,7 +122,9 @@ def main(argv: list[str] | None = None) -> int:
             state["tray"].start()
         win.present()
         step = win.first_step()
-        if step is not None or core.slsk is None:
+        if step is None and core.can_auto_login():
+            win.auto_login()
+        elif step is not None or core.slsk is None:
             win.show_wizard(step or "account")
 
     gtk_app.connect("activate", activate)

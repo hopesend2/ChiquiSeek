@@ -30,9 +30,10 @@ class Config:
     download_speed_kbps: int = 0
     tg_daily_limit_gb: int = 20
     cache_max_gb: int = 10
-    # Red Soulseek (sin servidor propio; la contraseña no se guarda: se pide al arrancar)
+    # Red Soulseek (sin servidor propio; la contraseña nunca va aquí: ver credentials.py)
     slsk_enabled: bool = False
     slsk_username: str = ""
+    slsk_remember: bool = True    # recordar la contraseña (cifrada por Windows) y entrar solo al arrancar
     slsk_port: int = 0            # 0 = elegir uno libre al arrancar y guardarlo (se anuncia al servidor)
     slsk_server: str = "server.slsknet.org:2416"  # solo en config.toml, no en la GUI
     ignored_users: list[str] | None = None
@@ -59,6 +60,10 @@ class Paths:
     @property
     def session(self) -> Path:
         return self.data_dir / "telegram.session"
+
+    @property
+    def credentials(self) -> Path:
+        return self.data_dir / "soulseek.cred"
 
     @property
     def cache(self) -> Path:

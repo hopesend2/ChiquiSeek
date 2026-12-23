@@ -172,3 +172,25 @@ async def test_rebuild_queries_the_db_once(env):
         del db.shared_files
     assert calls == 1
     assert len(mgr._by_remote) == 3  # 2 de Telegram visibles + 1 local
+
+
+async def test_concurrent_readers_share_one_load(env):
+    db, _bus, mgr, _cid = env
+    mgr.tree.invalidate()
+    calls = 0
+    original = db.shared_files
+
+    async def spy():
+        nonlocal calls
+        calls += 1
+        rows = await original()
+        if calls == 1:
+            mgr.tree.invalidate()  # cambia mientras se lee: hay que volver a leer
+        return rows
+
+    db.shared_files = spy
+    try:
+        a, b, c = await asyncio.gather(mgr.tree.items(), mgr.tree.items(), mgr.tree.items())
+    finally:
+        del db.shared_files
+    assert a is b is c and calls == 2

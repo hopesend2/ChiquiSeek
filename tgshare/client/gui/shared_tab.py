@@ -49,7 +49,8 @@ class SharedTab(Gtk.Box):
         self.append(self.bar)
         self.append(self.progress)
 
-        ctx.on(SharesChanged, lambda _e: self.refresh())
+        # el indexado emite ráfagas y cada refresco rehace el árbol completo: uno por intervalo basta
+        ctx.on_coalesced(SharesChanged, lambda _e: self.refresh(), key=lambda _e: None, interval=2.0)
         ctx.on(IndexProgress, self._on_progress)
         ctx.on(IndexDone, self._on_done)
         ctx.on(IndexPaused, lambda e: self.progress.set_text(_("Telegram pide esperar {s} s…", s=e.seconds)))

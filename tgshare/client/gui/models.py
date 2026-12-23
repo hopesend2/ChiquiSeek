@@ -429,6 +429,7 @@ class Conversation:
     msgs: list[ChatMsg] = field(default_factory=list)
     users: list[str] = field(default_factory=list)
     unread: int = 0
+    total: int = 0      # mensajes añadidos desde que se abrió (`msgs` solo guarda los últimos)
 
     @property
     def title(self) -> str:
@@ -439,6 +440,20 @@ class Conversation:
         del self.lines[:-MAX_LINES]
         self.msgs.append(msg or ChatMsg("system", "", "", line.strip("— ").strip()))
         del self.msgs[:-MAX_LINES]
+        self.total += 1
+
+
+def list_splice(old: list[str], new: list[str]) -> tuple[int, int, list[str]]:
+    """Cambio mínimo contiguo de `old` a `new`: (posición, cuántos quitar, cuáles poner). Que entre o salga un
+    usuario de una sala de cientos toca una sola fila."""
+    top = min(len(old), len(new))
+    a = 0
+    while a < top and old[a] == new[a]:
+        a += 1
+    b = 0
+    while b < top - a and old[-1 - b] == new[-1 - b]:
+        b += 1
+    return a, len(old) - a - b, new[a:len(new) - b]
 
 
 class ChatModel:

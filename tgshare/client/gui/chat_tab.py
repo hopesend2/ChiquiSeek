@@ -19,8 +19,10 @@ from ..events import (  # noqa: E402
     SlskStatus,
 )
 from .context import GuiContext  # noqa: E402
-from .models import ChatModel, ChatMsg, Conversation  # noqa: E402
-from .widgets import attach_user_menu  # noqa: E402
+from .models import ChatModel, ChatMsg, Conversation, list_splice  # noqa: E402
+from .widgets import attach_user_menu, popup_menu, user_menu  # noqa: E402
+
+MAX_BUBBLES = 200  # mensajes con widget propio; los anteriores se quitan de la vista
 
 
 class ChatTab(Gtk.Box):
@@ -82,7 +84,17 @@ class ChatTab(Gtk.Box):
         self.append(center)
 
         # derecha: usuarios de la sala
-        self.users = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        # lista virtualizada: solo hay widgets para las filas visibles, aunque la sala tenga cientos de usuarios
+        self._users: list[str] = []
+        self._user_store = Gtk.StringList()
+        factory = Gtk.SignalListItemFactory()
+        factory.connect("setup", self._user_setup)
+        factory.connect("bind", self._user_bind)
+        self.users = Gtk.ListView(model=Gtk.NoSelection(model=self._user_store), factory=factory)
+        self._shown: Conversation | None = None  # conversación pintada en `msgs`
+        self._shown_total = 0  # su `total` cuando se pintó
+        self._n_bubbles = 0
+        self._conv_rows: list[tuple[str, str, bool]] = []  # (clave, texto, elegida) de la barra lateral
         users_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=8, margin_bottom=8, margin_end=8,
                             width_request=170)
         users_box.append(Gtk.Label(label=_("En la sala"), xalign=0, css_classes=["heading"]))
@@ -195,46 +207,78 @@ class ChatTab(Gtk.Box):
 
     # ───── vista ─────
     def _changed(self, c: Conversation) -> None:
-        self._rebuild(only_text=c.key in {k for k in self.model.convs} and c.key == self.model.current)
+        self._rebuild()
 
-    def _rebuild(self, only_text: bool = False) -> None:
+    def _rebuild(self) -> None:
+        """Pone la vista al día tocando solo lo que ha cambiado: en una sala activa llegan varios eventos por
+        segundo, y rehacer cientos de widgets en cada uno disparaba la CPU y la memoria."""
         cur = self.model.convs.get(self.model.current or "")
-        if not only_text:
-            child = self.convs.get_first_child()
-            while child is not None:
-                nxt = child.get_next_sibling()
-                self.convs.remove(child)
-                child = nxt
-            for c in self.model.convs.values():
-                label = c.title + (f"  ({c.unread})" if c.unread else "")
-                row = Gtk.ListBoxRow(child=Gtk.Label(label=label, xalign=0, margin_top=6, margin_bottom=6,
-                                                     margin_start=8))
-                row.key = c.key
-                self.convs.append(row)
-                if c.key == self.model.current:
-                    self.convs.select_row(row)
+        self._render_convs()
         self.title.set_text(cur.title if cur else _("Entra en una sala o abre un mensaje privado"))
         self._render(cur)
         self.entry.set_sensitive(cur is not None and self._connected())
-        child = self.users.get_first_child()
+        users = cur.users if cur and cur.kind == "room" else []
+        if users != self._users:
+            self._user_store.splice(*list_splice(self._users, users))
+            self._users = list(users)
+
+    def _render_convs(self) -> None:
+        rows = [(c.key, c.title + (f"  ({c.unread})" if c.unread else ""), c.key == self.model.current)
+                for c in self.model.convs.values()]
+        if rows == self._conv_rows:
+            return
+        self._conv_rows = rows
+        child = self.convs.get_first_child()
         while child is not None:
             nxt = child.get_next_sibling()
-            self.users.remove(child)
+            self.convs.remove(child)
             child = nxt
-        for u in (cur.users if cur and cur.kind == "room" else []):
-            lbl = Gtk.Label(label=u, xalign=0, margin_start=6, margin_top=2, margin_bottom=2)
-            if u != self.model.me:
-                attach_user_menu(lbl, u, self.browse_user, self.open_pm)
-            self.users.append(lbl)
+        for key, label, selected in rows:
+            row = Gtk.ListBoxRow(child=Gtk.Label(label=label, xalign=0, margin_top=6, margin_bottom=6,
+                                                 margin_start=8))
+            row.key = key
+            self.convs.append(row)
+            if selected:
+                self.convs.select_row(row)
+
+    # usuarios de la sala: las filas se reciclan, así que el menú lee el nombre de la etiqueta al pulsar
+    def _user_setup(self, _factory, item: Gtk.ListItem) -> None:
+        label = Gtk.Label(xalign=0, margin_start=6, margin_top=2, margin_bottom=2)
+        click = Gtk.GestureClick(button=0)  # cualquier botón
+        click.connect("pressed", self._user_clicked)
+        label.add_controller(click)
+        item.set_child(label)
+
+    def _user_bind(self, _factory, item: Gtk.ListItem) -> None:
+        label, user = item.get_child(), item.get_item().get_string()
+        label.set_text(user)
+        label.set_cursor_from_name(None if user == self.model.me else "pointer")
+
+    def _user_clicked(self, gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        label = gesture.get_widget()
+        user = label.get_text()
+        if user != self.model.me:
+            popup_menu(label, user_menu(user, self.browse_user, self.open_pm), x, y)
 
     def _render(self, cur: Conversation | None) -> None:
-        child = self.msgs.get_first_child()
-        while child is not None:
-            nxt = child.get_next_sibling()
-            self.msgs.remove(child)
-            child = nxt
-        for m in (cur.msgs if cur else [])[-200:]:
+        """Añade los mensajes nuevos; solo repinta entero al cambiar de conversación."""
+        total = cur.total if cur else 0
+        new = total - self._shown_total
+        if cur is not self._shown or new >= MAX_BUBBLES:
+            while (child := self.msgs.get_first_child()) is not None:
+                self.msgs.remove(child)
+            self._n_bubbles = 0
+            new = min(total, MAX_BUBBLES)
+            self._shown = cur
+        elif not new:
+            return
+        self._shown_total = total
+        for m in cur.msgs[-new:] if new else []:
             self.msgs.append(self._bubble(m))
+            self._n_bubbles += 1
+        while self._n_bubbles > MAX_BUBBLES:
+            self.msgs.remove(self.msgs.get_first_child())
+            self._n_bubbles -= 1
         adj = self.scroll.get_vadjustment()
         GLib.idle_add(lambda: (adj.set_value(adj.get_upper()), False)[1])
 

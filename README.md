@@ -28,8 +28,8 @@ búsquedas a tu **lista de deseos** para que se repitan solas.
    lo que compartes. Los chats con contenido protegido nunca se comparten.
 3. **Soulseek es público y no va cifrado.** Todo lo que compartas lo verá cualquier usuario de Soulseek y las
    transferencias viajan sin cifrar.
-4. **Tu IP.** Para conectar directamente, los otros usuarios ven tu IP. La contraseña de Soulseek no se guarda
-   en el disco: se pide en cada arranque.
+4. **Tu IP.** Para conectar directamente, los otros usuarios ven tu IP. La contraseña de Soulseek nunca se
+   guarda en claro (ver «Soulseek»).
 5. **`api_id` propio.** Cada usuario crea el suyo en <https://my.telegram.org> → «API development tools». El
    asistente de primer arranque lo pide; nunca va incluido en el programa.
 
@@ -44,7 +44,8 @@ ver y descargar lo que compartas.
   Tu teléfono, tu id, tu @usuario, los ids de chat y las rutas de tu disco **nunca** salen (hay tests que lo
   comprueban: `tests/test_slsk_security.py`).
 - Los archivos de Telegram se suben a Soulseek mientras se descargan de Telegram; cuentan para tu límite diario.
-- La contraseña de Soulseek no se guarda en el disco: se pide al arrancar.
+- En Windows la contraseña de Soulseek se recuerda cifrada (DPAPI: solo tu usuario de Windows puede descifrarla) y la
+  aplicación entra sola al abrirse; se desactiva en Ajustes → Soulseek. En Linux se pide en cada arranque.
 - Compartir material con derechos de autor puede ser ilegal en tu país; el riesgo es tuyo.
 
 La aplicación es software libre bajo **GPL-3.0-or-later** (ver `LICENSE`; la usa `aioslsk`, que es GPL).

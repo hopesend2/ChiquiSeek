@@ -122,6 +122,8 @@ class Table:
                 item = item.get_item()
             if isinstance(item, TreeRow):
                 item.labels.pop(idx, None)
+            if expander_here:  # si no, el desplegable retiene la fila y, con ella, su árbol entero
+                li.get_child().set_list_row(None)
 
         self._add(title, setup, bind, width, expand, unbind)
 
@@ -145,6 +147,7 @@ class Table:
                 r._live[id(li)] = (bind, f, li)
 
         def unbind_live(f, li: Gtk.ListItem) -> None:
+            self._li_of.pop(li.get_child(), None)
             if (r := _row(li)) is not None:
                 r._live.pop(id(li), None)
             if unbind is not None:
@@ -181,6 +184,13 @@ class Table:
         for r in rows:
             self._rows[id(r.node)] = r
         self.store.splice(0, self.store.get_n_items(), rows)
+
+    def clear(self) -> None:
+        """Suelta todas las filas (al cerrar la vista)."""
+        self.store.remove_all()
+        self._stores.clear()
+        self._rows.clear()
+        self._li_of.clear()
 
     def insert_tree_node(self, parent: Any | None, node: Any, cells: list[str], key: Callable[[Any], Any]) -> None:
         """Inserta `node` (ya colgado de `parent` en el modelo de datos) en su sitio ordenado. Solo con `persistent`.
@@ -308,13 +318,20 @@ def popup_menu(parent: Gtk.Widget, entries: list[tuple[str, Callable[[], None]]]
     pop.popup()
 
 
+def user_menu(user: str, browse: Callable[[str], None],
+              pm: Callable[[str], None]) -> list[tuple[str, Callable[[], None]]]:
+    return [(_("Ver archivos de {user}", user=user), lambda: browse(user)),
+            (_("Mensaje privado a {user}", user=user), lambda: pm(user))]
+
+
 def attach_user_menu(widget: Gtk.Widget, user: str, browse: Callable[[str], None],
                      pm: Callable[[str], None]) -> None:
-    """Clic sobre el nombre de un usuario: ofrece ver sus archivos o enviarle un mensaje privado."""
+    """Clic sobre el nombre de un usuario: ofrece ver sus archivos o enviarle un mensaje privado.
+
+    El callback no debe capturar `widget`: widget → gesto → lambda → widget es un ciclo que pasa por GTK, el
+    recolector de Python no lo ve y el widget no se libera nunca."""
     click = Gtk.GestureClick(button=0)  # cualquier botón
-    click.connect("pressed", lambda g, _n, x, y: popup_menu(
-        widget, [(_("Ver archivos de {user}", user=user), lambda: browse(user)),
-                 (_("Mensaje privado a {user}", user=user), lambda: pm(user))], x, y))
+    click.connect("pressed", lambda g, _n, x, y: popup_menu(g.get_widget(), user_menu(user, browse, pm), x, y))
     widget.add_controller(click)
     widget.set_cursor_from_name("pointer")
 

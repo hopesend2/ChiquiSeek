@@ -3,6 +3,16 @@
 Las versiones publicadas están en `packaging/linux/io.github.tgshare.metainfo.xml`. Hasta la 0.1.0 el
 desarrollo se anotó fase a fase (sección «Histórico del plan v1», al final); desde la 0.1.1 se anota por versión.
 
+## 0.1.7 — 2026-12-23
+- Consumo de memoria: el chat rehacía todos sus widgets con cada mensaje, entrada o salida de una sala y no
+  liberaba los anteriores; ahora solo toca lo que cambia. Cada refresco de «Compartidos» dejaba en memoria el árbol
+  anterior completo; ya no. Al cerrar una pestaña de búsqueda se sueltan sus resultados. Los refrescos del índice
+  se agrupan y comparten una sola lectura de la BD. Las respuestas a búsquedas ya no esperan sin límite la
+  dirección del otro usuario.
+- La contraseña de Soulseek se recuerda en Windows, cifrada con DPAPI, y la aplicación entra sola al abrirse. Se
+  desactiva en Ajustes → Soulseek.
+- El paquete de Windows incluye `cryptg`: el descifrado de Telegram deja de hacerse en Python puro.
+
 ## 0.1.6 — 2026-12-22
 - Bloque de mejoras de `MEJORAS.md` (T01–T20): `--debug` y trazado solo bajo demanda; el trazado ya no
   registra bytes ni valores devueltos; `application_id` estable con `--data-dir`; helper `spawn()` para tareas en

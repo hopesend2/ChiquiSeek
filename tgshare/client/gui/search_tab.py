@@ -133,6 +133,19 @@ class SearchView(Gtk.Box):
         for a in touched.values():
             self.table.update_tree_node(a, search_cells(a))
 
+    def dispose_results(self) -> None:
+        """Al cerrar la pestaña: suelta los resultados. La vista y sus controles se referencian entre sí a través de
+        GTK y Python no los recolecta; sin esto, cada búsqueda cerrada retendría todas sus filas."""
+        for source in (self._timer, self._drain_id):
+            if source:
+                GLib.source_remove(source)
+        self._timer = self._drain_id = 0
+        self._pending.clear()
+        self.model.rows.clear()
+        self.root = SearchNode("", level=-1)
+        self.page = None
+        self.table.clear()
+
     def rebuild(self) -> None:
         """Reconstruye desde cero (al cambiar los filtros); los nodos nacen desplegados."""
         self.root = SearchNode("", level=-1)
@@ -175,6 +188,7 @@ class SearchTab(Gtk.Box):
         self.append(bar)
 
         self.tabs = Adw.TabView()
+        self.tabs.connect("page-detached", self._on_page_detached)
         self.append(Adw.TabBar(view=self.tabs, autohide=False))
         self.append(self.tabs)
         self.tabs.set_vexpand(True)
@@ -204,6 +218,13 @@ class SearchTab(Gtk.Box):
             view.rebuild()
 
         self.ctx.run(self.ctx.app.search(q), started)
+
+    def _on_page_detached(self, _tabs: Adw.TabView, page: Adw.TabPage, _pos: int) -> None:
+        view = page.get_child()
+        for tok in [t for t, v in self.views.items() if v is view]:
+            del self.views[tok]
+            self.ctx.run(self.ctx.app.forget_search(tok))
+        view.dispose_results()
 
     def _on_results(self, r: SearchResults) -> None:
         view = self.views.get(r.tok)
