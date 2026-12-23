@@ -3,6 +3,9 @@
 Las versiones publicadas están en `packaging/linux/io.github.tgshare.metainfo.xml`. Hasta la 0.1.0 el
 desarrollo se anotó fase a fase (sección «Histórico del plan v1», al final); desde la 0.1.1 se anota por versión.
 
+## 0.1.8 — 2026-12-23
+- Nueva compilación del paquete de Windows con todo lo de la 0.1.7, sin cambios en el código.
+
 ## 0.1.7 — 2026-12-23
 - Consumo de memoria: el chat rehacía todos sus widgets con cada mensaje, entrada o salida de una sala y no
   liberaba los anteriores; ahora solo toca lo que cambia. Cada refresco de «Compartidos» dejaba en memoria el árbol
